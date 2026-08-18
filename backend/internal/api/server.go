@@ -23,9 +23,11 @@ func NewServer(addr string, st store.Store, distDir string) *Server {
 	metrics.Register()
 
 	mux := http.NewServeMux()
-	h := &handler{store: st}
+	h := &handler{store: st, addr: addr}
 
 	mux.Handle("GET /metrics", promhttp.Handler())
+
+	mux.HandleFunc("GET /api/host-info", h.handleHostInfo)
 
 	mux.HandleFunc("GET /api/establishments", h.handleListEstablishments)
 	mux.HandleFunc("POST /api/establishments", h.handleCreateEstablishment)
@@ -54,9 +56,10 @@ func NewServer(addr string, st store.Store, distDir string) *Server {
 	mux.HandleFunc("GET /api/card-sets/{id}/cards", h.handleLoadCardSetCards)
 	mux.HandleFunc("POST /api/card-sets/seed", h.handleSeedCardSet)
 
-	web.RegisterGameRoutes(mux, st)
+	webHandler := web.RegisterGameRoutes(mux, st)
+	h.sessionCleanup = webHandler.DeleteSessionLock
 
-	if info, err := os.Stat(distDir); err == nil && info.IsDir() {
+	if info, err := os.Stat(distDir); distDir != "" && err == nil && info.IsDir() {
 		fileServer := http.FileServer(http.Dir(distDir))
 		mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" {
@@ -71,10 +74,7 @@ func NewServer(addr string, st store.Store, distDir string) *Server {
 			fileServer.ServeHTTP(w, r)
 		})
 	} else {
-		mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.Write([]byte("MochiKorov API server. Frontend not found. Build it with: cd frontend && npm run build"))
-		})
+		mux.Handle("GET /", embeddedSPAHandler())
 	}
 
 	return &Server{
@@ -87,7 +87,12 @@ func NewServer(addr string, st store.Store, distDir string) *Server {
 }
 
 func (s *Server) Start() error {
+	hi := HostInfo(s.httpServer.Addr)
 	log.Printf("API server starting on %s", s.httpServer.Addr)
+	log.Printf("Host on this device: %s", hi.LocalURL)
+	for _, u := range hi.URLs {
+		log.Printf("Share with devices on same WiFi: %s", u)
+	}
 	return s.httpServer.ListenAndServe()
 }
 

@@ -1,11 +1,16 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '../api'
+import ShareSession from './ShareSession'
+import { useHost } from './HostContext'
 
 export default function LobbyScreen({ sessionId, onGameStart }) {
   const [lobby, setLobby] = useState(null)
   const [joinName, setJoinName] = useState('')
   const [starting, setStarting] = useState(false)
+  const [autoFill, setAutoFill] = useState(true)
   const [error, setError] = useState(null)
+  const [showShare, setShowShare] = useState(false)
+  const { isHost } = useHost()
 
   const token = localStorage.getItem(`mochi_token_${sessionId}`)
   const hasJoined = !!token
@@ -41,9 +46,25 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
     }
   }, [joinName, sessionId, loadLobby])
 
-  const handleLeave = useCallback(async (idx) => {
+  const handleRemovePlayer = useCallback(async (p) => {
     try {
-      await api(`/api/sessions/${sessionId}/lobby/leave/${idx}`, { method: 'DELETE' })
+      if (p.is_bot) {
+        await api(`/api/sessions/${sessionId}/lobby/remove-bot`, {
+          method: 'POST',
+          body: JSON.stringify({ idx: p.idx }),
+        })
+      } else {
+        await api(`/api/sessions/${sessionId}/lobby/leave/${p.idx}`, { method: 'DELETE' })
+      }
+      await loadLobby()
+    } catch (e) {
+      alert(e.message)
+    }
+  }, [sessionId, loadLobby])
+
+  const handleAddBot = useCallback(async () => {
+    try {
+      await api(`/api/sessions/${sessionId}/lobby/add-bot`, { method: 'POST' })
       await loadLobby()
     } catch (e) {
       alert(e.message)
@@ -53,13 +74,16 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
   const handleStart = useCallback(async () => {
     setStarting(true)
     try {
-      const data = await api(`/api/game/${sessionId}/start`, { method: 'POST' })
+      const data = await api(`/api/game/${sessionId}/start`, {
+        method: 'POST',
+        body: JSON.stringify({ auto_fill_bots: autoFill }),
+      })
       onGameStart(data)
     } catch (e) {
       alert(e.message)
       setStarting(false)
     }
-  }, [sessionId, onGameStart])
+  }, [sessionId, onGameStart, autoFill])
 
   if (!lobby) {
     return (
@@ -72,12 +96,14 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
     )
   }
 
-  const players = lobby.players || []
+  const players = (lobby.players || []).map((p, i) => ({ ...p, idx: i }))
   const playerCount = players.length
   const maxPlayers = lobby.max_players
   const isFull = playerCount >= maxPlayers
-  const botCount = maxPlayers - playerCount
+  const botCount = players.filter((p) => p.is_bot).length
+  const humanCount = playerCount - botCount
   const isCreator = lobby.your_index === 0
+  const willAdd = autoFill && playerCount < maxPlayers ? maxPlayers - playerCount : 0
 
   return (
     <div className="session-screen">
@@ -87,20 +113,26 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
 
         <div className="lobby-info">
           Игроки: <strong>{playerCount} / {maxPlayers}</strong>
+          {botCount > 0 && (
+            <span> (из них ботов: <strong>{botCount}</strong>)</span>
+          )}
         </div>
 
         <div className="lobby-players">
-          {players.map((p, i) => (
-            <div key={i} className="lobby-player-row">
-              <span className="lpp-icon">{i === 0 ? '👑' : '👤'}</span>
+          {players.map((p) => (
+            <div key={p.idx} className="lobby-player-row">
+              <span className="lpp-icon">
+                {p.idx === 0 ? '👑' : (p.is_bot ? '🤖' : '👤')}
+              </span>
               <span className="lpp-name">{p.name}</span>
-              {i === 0 && <span className="lpp-badge">Создатель</span>}
-              {lobby.your_index === i && <span className="lpp-badge" style={{ background: 'var(--green)' }}>Это вы</span>}
-              {isCreator && i > 0 && (
+              {p.idx === 0 && <span className="lpp-badge">Создатель</span>}
+              {p.is_bot && <span className="lpp-badge" style={{ background: 'var(--purple)' }}>Бот</span>}
+              {lobby.your_index === p.idx && <span className="lpp-badge" style={{ background: 'var(--green)' }}>Это вы</span>}
+              {isCreator && p.idx > 0 && (
                 <button
                   className="btn-small"
-                  onClick={() => handleLeave(i)}
-                  title="Удалить игрока"
+                  onClick={() => handleRemovePlayer(p)}
+                  title={p.is_bot ? 'Удалить бота' : 'Удалить игрока'}
                   style={{ marginLeft: 'auto', color: 'var(--red)' }}
                 >
                   ✕
@@ -109,6 +141,12 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
             </div>
           ))}
         </div>
+
+        {isCreator && !isFull && (
+          <button className="btn-secondary lobby-add-bot" onClick={handleAddBot}>
+            🤖 Добавить бота
+          </button>
+        )}
 
         {!hasJoined && !isFull && (
           <div className="lobby-join">
@@ -128,23 +166,43 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
           <div className="lobby-full" style={{ color: 'var(--text)' }}>Ожидание начала игры...</div>
         )}
 
-        {botCount > 0 && (
+        {isCreator && (
+          <label className="lobby-autofill">
+            <input
+              type="checkbox"
+              checked={autoFill}
+              onChange={(e) => setAutoFill(e.target.checked)}
+            />
+            Авто-добор ботов до максимума
+          </label>
+        )}
+
+        {willAdd > 0 && (
           <div className="lobby-bots-info">
-            При старте будет добавлено <strong>{botCount}</strong> {botCount === 1 ? 'бот' : 'бота(ов)'}
+            При старте будет добавлено <strong>{willAdd}</strong> {willAdd === 1 ? 'бот' : 'бота(ов)'} до максимума
           </div>
         )}
 
         {error && <div className="error-banner">{error}</div>}
 
-        <button
-          className="btn-primary"
-          onClick={handleStart}
-          disabled={starting}
-          style={{ marginTop: 16, width: '100%', padding: '12px 20px', fontSize: '1rem' }}
-        >
-          {starting ? '🎲 Запуск...' : '🎮 Начать игру'}
-        </button>
+        <div className="lobby-actions">
+          <button
+            className="btn-primary"
+            onClick={handleStart}
+            disabled={starting}
+          >
+            {starting ? '🎲 Запуск...' : '🎮 Начать игру'}
+          </button>
+          <button className="btn-secondary" onClick={() => setShowShare(true)}>
+            📤 Поделиться
+          </button>
+        </div>
+        {isHost && (
+          <div className="lobby-host-badge">🖥️ Вы — хост. Другие игроки подключаются по ссылке.</div>
+        )}
       </div>
+
+      {showShare && <ShareSession sessionId={sessionId} onClose={() => setShowShare(false)} />}
     </div>
   )
 }

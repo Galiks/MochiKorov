@@ -12,7 +12,9 @@ import (
 )
 
 type handler struct {
-	store store.Store
+	store          store.Store
+	sessionCleanup func(string)
+	addr           string
 }
 
 type cardRequest struct {
@@ -25,8 +27,7 @@ type cardRequest struct {
 	EffectType   game.ActivationEffect   `json:"effect_type"`
 	EffectValue  int8                    `json:"effect_value"`
 	Type         game.CardType           `json:"type"`
-	Condition    string                  `json:"condition"`
-	MinLandmark  uint8                   `json:"min_landmark"`
+	MallEligible bool                    `json:"mall_eligible"`
 	DefaultStock uint8                   `json:"default_stock"`
 }
 
@@ -55,8 +56,7 @@ func requestToParams(r cardRequest) game.NewCardParams {
 		EffectType:   r.EffectType,
 		EffectValue:  r.EffectValue,
 		Type:         r.Type,
-		Condition:    r.Condition,
-		MinLandmark:  r.MinLandmark,
+		MallEligible: r.MallEligible,
 		DefaultStock: r.DefaultStock,
 	}
 }
@@ -207,6 +207,10 @@ func (h *handler) handleDeleteLandmark(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cardResponse{Message: "deleted"})
 }
 
+func (h *handler) handleHostInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, HostInfo(h.addr))
+}
+
 func (h *handler) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	sessions, err := h.store.ListSessions()
 	if err != nil {
@@ -273,6 +277,9 @@ func (h *handler) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.DeleteSession(id); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
+	}
+	if h.sessionCleanup != nil {
+		h.sessionCleanup(id)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
 }

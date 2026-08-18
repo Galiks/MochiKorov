@@ -15,8 +15,8 @@ func TestNewPlayer(t *testing.T) {
 	if p.Money != 3 {
 		t.Fatalf("expected 3 starting money, got %d", p.Money)
 	}
-	if len(p.Landmarks) != 1 || p.Landmarks[0].ID != "city_hall" {
-		t.Fatal("player should start with city hall landmark")
+	if len(p.Landmarks) != 0 {
+		t.Fatalf("player should start with no landmarks, got %d", len(p.Landmarks))
 	}
 	if len(p.Cards) != 0 {
 		t.Fatal("player should start with no cards")
@@ -32,7 +32,7 @@ func TestAddMoney(t *testing.T) {
 }
 
 func TestRemoveMoneyEnough(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Money = 10
 	taken := p.RemoveMoney(4)
 	if taken != 4 {
@@ -44,7 +44,7 @@ func TestRemoveMoneyEnough(t *testing.T) {
 }
 
 func TestRemoveMoneyNotEnough(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Money = 3
 	taken := p.RemoveMoney(10)
 	if taken != 3 {
@@ -56,7 +56,7 @@ func TestRemoveMoneyNotEnough(t *testing.T) {
 }
 
 func TestRemoveMoneyZero(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Money = 0
 	taken := p.RemoveMoney(5)
 	if taken != 0 {
@@ -68,7 +68,7 @@ func TestRemoveMoneyZero(t *testing.T) {
 }
 
 func TestCanAfford(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Money = 5
 
 	if !p.CanAfford(5) {
@@ -83,7 +83,7 @@ func TestCanAfford(t *testing.T) {
 }
 
 func TestCanAffordZero(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Money = 0
 
 	if p.CanAfford(1) {
@@ -92,7 +92,7 @@ func TestCanAffordZero(t *testing.T) {
 }
 
 func TestBuyCard(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Money = 10
 	card := Card{ID: "bakery", Name: "Пекарня", Price: 1}
 
@@ -107,7 +107,7 @@ func TestBuyCard(t *testing.T) {
 }
 
 func TestPlayerBuyLandmark(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Money = 20
 	lm := Card{ID: "shopping_mall", Name: string(LandmarkShoppingMall), Price: 10, Type: TypeLandmark}
 
@@ -129,7 +129,7 @@ func TestPlayerBuyLandmark(t *testing.T) {
 }
 
 func TestHasShoppingMall(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	if p.HasShoppingMall() {
 		t.Fatal("should not have shopping mall initially")
 	}
@@ -143,9 +143,9 @@ func TestHasShoppingMall(t *testing.T) {
 }
 
 func TestCountLandmarks(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	if p.CountLandmarks() != 0 {
-		t.Fatalf("expected 0 paid landmarks (city hall is free), got %d", p.CountLandmarks())
+		t.Fatalf("expected 0 landmarks, got %d", p.CountLandmarks())
 	}
 
 	p.Landmarks = append(p.Landmarks,
@@ -157,7 +157,7 @@ func TestCountLandmarks(t *testing.T) {
 }
 
 func TestCountCardsByID(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Cards = []Card{
 		{ID: "wheat_field"},
 		{ID: "bakery"},
@@ -175,8 +175,32 @@ func TestCountCardsByID(t *testing.T) {
 	}
 }
 
+func TestCountGearCards(t *testing.T) {
+	p := NewPlayer(0, "Test", true)
+	p.Cards = []Card{
+		{ID: "forest"},
+		{ID: "mine"},
+		{ID: "wheat_field"},
+	}
+	if p.CountGearCards() != 2 {
+		t.Fatalf("expected 2 gear cards (forest+mine), got %d", p.CountGearCards())
+	}
+}
+
+func TestCountWheatIconCards(t *testing.T) {
+	p := NewPlayer(0, "Test", true)
+	p.Cards = []Card{
+		{ID: "wheat_field"},
+		{ID: "apple_orchard"},
+		{ID: "wheat_field"},
+	}
+	if p.CountWheatIconCards() != 3 {
+		t.Fatalf("expected 3 wheat icon cards, got %d", p.CountWheatIconCards())
+	}
+}
+
 func TestOwnsLandmarkNamed(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	if p.OwnsLandmarkNamed(string(LandmarkHarbor)) {
 		t.Fatal("should not own harbor initially")
 	}
@@ -190,7 +214,7 @@ func TestOwnsLandmarkNamed(t *testing.T) {
 }
 
 func TestCanRollTwoDiceTrainStation(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
 	p.Landmarks = append(p.Landmarks,
 		Card{ID: "train_station", Name: string(LandmarkTrainStation), Price: 4, Type: TypeLandmark},
 	)
@@ -199,8 +223,21 @@ func TestCanRollTwoDiceTrainStation(t *testing.T) {
 	}
 }
 
+func TestCanRollTwoDiceHarborDoesNotAllowTwoDice(t *testing.T) {
+	p := NewPlayer(0, "Test", true)
+	p.Landmarks = append(p.Landmarks,
+		Card{ID: "harbor_lm", Name: string(LandmarkHarbor), Price: 2, Type: TypeLandmark},
+	)
+	if p.CanRollTwoDice() {
+		t.Fatal("harbor is decorative and should NOT allow 2 dice")
+	}
+}
+
 func TestCanRerollRadioTower(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
+	p := NewPlayer(0, "Test", true)
+	if p.CanReroll() {
+		t.Fatal("should not be able to reroll without radio tower")
+	}
 	p.Landmarks = append(p.Landmarks,
 		Card{ID: "radio_tower", Name: string(LandmarkRadioTower), Price: 22, Type: TypeLandmark},
 	)
@@ -209,12 +246,24 @@ func TestCanRerollRadioTower(t *testing.T) {
 	}
 }
 
-func TestCanRerollAirport(t *testing.T) {
-	p := 	NewPlayer(0, "Test", true)
-	p.Landmarks = append(p.Landmarks,
-		Card{ID: "airport", Name: string(LandmarkAirport), Price: 30, Type: TypeLandmark},
+func TestOwnsPurple(t *testing.T) {
+	p := NewPlayer(0, "Test", true)
+	if p.OwnsPurple("stadium") {
+		t.Fatal("should not own stadium initially")
+	}
+	p.Cards = append(p.Cards,
+		Card{ID: "stadium", Name: "Стадион", Color: ColorPurple, Price: 6},
 	)
-	if !p.CanReroll() {
-		t.Fatal("airport should allow reroll")
+	if !p.OwnsPurple("stadium") {
+		t.Fatal("should own stadium after purchase")
+	}
+}
+
+func TestResetReroll(t *testing.T) {
+	p := NewPlayer(0, "Test", true)
+	p.Rerolled = true
+	p.ResetReroll()
+	if p.Rerolled {
+		t.Fatal("rerolled should be false after reset")
 	}
 }

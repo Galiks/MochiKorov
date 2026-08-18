@@ -11,8 +11,8 @@ type DiceResult struct {
 }
 
 func RollDice(count int) (DiceResult, error) {
-	if count == 0 || count > 2 {
-		return DiceResult{}, fmt.Errorf("invalid dice count: %d", count)
+	if count < 1 || count > 2 {
+		return DiceResult{}, fmt.Errorf("invalid dice count: %d (must be 1 or 2)", count)
 	}
 	nums := make([]int, count)
 	sum := 0

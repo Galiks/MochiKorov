@@ -7,6 +7,9 @@ import LogPanel from './LogPanel'
 import WinnerOverlay from './WinnerOverlay'
 import LobbyScreen from './LobbyScreen'
 
+const BASE_TITLE = 'МАЧИ КОРО'
+const MY_TURN_TITLE = '🎲 Твой ход! — МАЧИ КОРО'
+
 export default function GameScreen({ sessionId, onBack }) {
   const [gameState, setGameState] = useState(null)
   const [gameStarted, setGameStarted] = useState(false)
@@ -15,6 +18,12 @@ export default function GameScreen({ sessionId, onBack }) {
   const [loading, setLoading] = useState(false)
   const gameStateRef = useRef(gameState)
   const errorTimerRef = useRef(null)
+  const wsRef = useRef(null)
+  const wsRetryRef = useRef(0)
+  const wsRetryTimerRef = useRef(null)
+  const logIdRef = useRef(0)
+  const lastLogBatchRef = useRef({ key: '', time: 0 })
+  const titleTimerRef = useRef(null)
 
   useEffect(() => {
     if (error) {
@@ -30,11 +39,31 @@ export default function GameScreen({ sessionId, onBack }) {
     gameStateRef.current = gameState
   }, [gameState])
 
+  const appendLogs = useCallback((lines) => {
+    if (!lines || lines.length === 0) return
+    const key = lines.join('\u0000')
+    const now = Date.now()
+    if (key === lastLogBatchRef.current.key && now - lastLogBatchRef.current.time < 1000) {
+      return
+    }
+    lastLogBatchRef.current = { key, time: now }
+    setEventLog(prev => [...prev, ...lines.map(msg => ({
+      id: ++logIdRef.current,
+      text: msg,
+      time: new Date().toLocaleTimeString('ru'),
+    }))])
+  }, [])
+
+  const applyServerState = useCallback((data) => {
+    setGameState(data)
+    setGameStarted(true)
+    appendLogs(data.log)
+  }, [appendLogs])
+
   const refreshGame = useCallback(async () => {
     try {
       const data = await api(`/api/game/${sessionId}/state`)
-      setGameState(data)
-      setGameStarted(true)
+      applyServerState(data)
     } catch (e) {
       if (e.message.includes('no game data') || e.message.includes('not found')) {
         setGameStarted(false)
@@ -42,26 +71,70 @@ export default function GameScreen({ sessionId, onBack }) {
       }
       console.error(e)
     }
-  }, [sessionId])
+  }, [sessionId, applyServerState])
 
   useEffect(() => {
     refreshGame()
   }, [refreshGame])
 
-  const logIdRef = useRef(0)
+  useEffect(() => {
+    if (gameStarted) return
+    const interval = setInterval(refreshGame, 2000)
+    return () => clearInterval(interval)
+  }, [gameStarted, refreshGame])
+
+  const connectWs = useCallback(() => {
+    const token = localStorage.getItem(`mochi_token_${sessionId}`)
+    if (!token) return
+
+    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+    const url = `${proto}://${window.location.host}/api/game/${sessionId}/ws?token=${encodeURIComponent(token)}`
+    const ws = new WebSocket(url)
+    wsRef.current = ws
+
+    ws.onopen = () => {
+      wsRetryRef.current = 0
+    }
+
+    ws.onmessage = (e) => {
+      try {
+        const data = JSON.parse(e.data)
+        if (data.error) {
+          setError(data.error)
+          return
+        }
+        applyServerState(data)
+      } catch (err) {
+        console.error('ws message', err)
+      }
+    }
+
+    ws.onclose = () => {
+      wsRef.current = null
+      const delay = Math.min(1000 * Math.pow(2, wsRetryRef.current), 30000)
+      wsRetryRef.current += 1
+      if (wsRetryTimerRef.current) clearTimeout(wsRetryTimerRef.current)
+      wsRetryTimerRef.current = setTimeout(connectWs, delay)
+    }
+
+    ws.onerror = (e) => {
+      console.error('ws error', e)
+    }
+  }, [sessionId, applyServerState])
+
+  useEffect(() => {
+    connectWs()
+    return () => {
+      if (wsRef.current) wsRef.current.close()
+      if (wsRetryTimerRef.current) clearTimeout(wsRetryTimerRef.current)
+    }
+  }, [connectWs])
 
   const updateState = useCallback(async ({ data, appendLog } = {}) => {
     if (data) {
-      setGameState(data)
-      if (data.log && data.log.length > 0) {
-        setEventLog(prev => [...prev, ...data.log.map(msg => ({
-          id: ++logIdRef.current,
-          text: msg,
-          time: new Date().toLocaleTimeString('ru'),
-        }))])
-      }
+      applyServerState(data)
     }
-  }, [])
+  }, [applyServerState])
 
   const endTurnAndAI = useCallback(async (buyState) => {
     if (buyState.game_over) {
@@ -179,6 +252,52 @@ export default function GameScreen({ sessionId, onBack }) {
   const handleGameStart = useCallback((data) => {
     setGameState(data)
     setGameStarted(true)
+  }, [])
+
+  useEffect(() => {
+    if (!gameState) return
+    const isMyTurn = gameState.current_player?.id === gameState.your_id
+    const canAct = gameState.can_roll || gameState.can_buy || gameState.can_reroll
+    const myTurnNow = isMyTurn && canAct && !gameState.game_over
+
+    if (myTurnNow) {
+      document.title = MY_TURN_TITLE
+      if (document.hidden && !titleTimerRef.current) {
+        let on = true
+        titleTimerRef.current = setInterval(() => {
+          document.title = on ? '🔔 ХОДИ!' : MY_TURN_TITLE
+          on = !on
+        }, 1000)
+      }
+    } else {
+      document.title = BASE_TITLE
+      if (titleTimerRef.current) {
+        clearInterval(titleTimerRef.current)
+        titleTimerRef.current = null
+      }
+    }
+
+    return () => {
+      if (titleTimerRef.current) {
+        clearInterval(titleTimerRef.current)
+        titleTimerRef.current = null
+      }
+    }
+  }, [gameState])
+
+  useEffect(() => {
+    const onVis = () => {
+      if (!document.hidden && titleTimerRef.current) {
+        clearInterval(titleTimerRef.current)
+        titleTimerRef.current = null
+        document.title = MY_TURN_TITLE
+      }
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      document.title = BASE_TITLE
+    }
   }, [])
 
   if (!gameStarted) {

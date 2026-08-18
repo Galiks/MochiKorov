@@ -1025,6 +1025,101 @@ header {
   margin-bottom: 8px;
 }
 
+.lobby-add-bot {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.lobby-autofill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--text2);
+  padding: 8px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.lobby-autofill input {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+
+.lobby-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.lobby-actions .btn-primary {
+  width: 100%;
+  padding: 12px 20px;
+  font-size: 1rem;
+}
+
+.lobby-host-badge {
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--green);
+  padding: 6px;
+  background: rgba(46, 204, 113, 0.1);
+  border-radius: var(--radius);
+}
+
+.share-modal {
+  text-align: center;
+  width: 380px;
+}
+
+.share-hint {
+  color: var(--text2);
+  font-size: 0.9rem;
+  margin: 8px 0 16px;
+}
+
+.share-qr {
+  display: inline-block;
+  background: #fff;
+  padding: 12px;
+  border-radius: var(--radius);
+  margin-bottom: 12px;
+}
+
+.share-url {
+  font-size: 0.9rem;
+  font-family: monospace;
+  word-break: break-all;
+  background: var(--card-bg);
+  color: var(--card-text);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  margin-bottom: 12px;
+}
+
+.share-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.share-alt {
+  margin-top: 14px;
+  font-size: 0.75rem;
+  color: var(--text2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.share-alt-url {
+  font-family: monospace;
+}
+
 /* Responsive */
 @media (max-width: 900px) {
   .game-layout {

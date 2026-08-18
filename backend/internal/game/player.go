@@ -1,12 +1,13 @@
 package game
 
 type Player struct {
-	ID        int
-	Name      string
-	Money     int
-	Cards     []Card
-	Landmarks []Card
-	IsHuman   bool
+	ID         int
+	Name       string
+	Money      int
+	Cards      []Card
+	Landmarks  []Card
+	IsHuman    bool
+	Rerolled   bool
 }
 
 func NewPlayer(id int, name string, isHuman bool) *Player {
@@ -15,9 +16,6 @@ func NewPlayer(id int, name string, isHuman bool) *Player {
 		Name:    name,
 		Money:   3,
 		IsHuman: isHuman,
-		Landmarks: []Card{
-			{ID: "city_hall", Name: string(LandmarkCityHall), Price: 0, Type: TypeLandmark},
-		},
 	}
 }
 
@@ -34,28 +32,34 @@ func (p *Player) HasShoppingMall() bool {
 	return p.HasLandmark(LandmarkShoppingMall)
 }
 
+func (p *Player) HasTrainStation() bool {
+	return p.HasLandmark(LandmarkTrainStation)
+}
+
+func (p *Player) HasAmusementPark() bool {
+	return p.HasLandmark(LandmarkAmusementPark)
+}
+
+func (p *Player) HasRadioTower() bool {
+	return p.HasLandmark(LandmarkRadioTower)
+}
+
+func (p *Player) HasHarbor() bool {
+	return p.HasLandmark(LandmarkHarbor)
+}
+
 func (p *Player) CanRollTwoDice() bool {
-	return p.HasLandmark(LandmarkHarbor) || p.HasLandmark(LandmarkTrainStation)
+	return p.HasTrainStation()
 }
 
 func (p *Player) CanReroll() bool {
-	return p.HasLandmark(LandmarkAmusementPark) || p.HasLandmark(LandmarkRadioTower) || p.HasLandmark(LandmarkAirport)
+	return p.HasRadioTower()
 }
 
 func (p *Player) CountLandmarks() int {
 	count := 0
 	for _, lm := range p.Landmarks {
 		if lm.Price > 0 {
-			count++
-		}
-	}
-	return count
-}
-
-func (p *Player) CountCardsByIcon(icon CardIcon) int {
-	count := 0
-	for _, c := range p.Cards {
-		if c.Icon == icon {
 			count++
 		}
 	}
@@ -70,6 +74,14 @@ func (p *Player) CountCardsByID(id string) int {
 		}
 	}
 	return count
+}
+
+func (p *Player) CountGearCards() int {
+	return p.CountCardsByID("forest") + p.CountCardsByID("mine")
+}
+
+func (p *Player) CountWheatIconCards() int {
+	return p.CountCardsByID("wheat_field") + p.CountCardsByID("apple_orchard")
 }
 
 func (p *Player) CanAfford(price uint8) bool {
@@ -107,4 +119,17 @@ func (p *Player) OwnsLandmarkNamed(name string) bool {
 		}
 	}
 	return false
+}
+
+func (p *Player) OwnsPurple(cardID string) bool {
+	for _, c := range p.Cards {
+		if c.ID == cardID && c.Color == ColorPurple {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Player) ResetReroll() {
+	p.Rerolled = false
 }

@@ -13,24 +13,24 @@ const (
 func (g *Game) DoAITurn() []string {
 	log := make([]string, 0)
 
-	result, err := g.Roll()
+	player := g.Current()
+	count := aiChooseDiceCount(player)
+	result, err := g.RollWith(count)
 	if err == nil {
-		log = append(log, g.Current().Name+" бросает кубики: "+FormatDice(result))
+		log = append(log, player.Name+" бросает кубики: "+FormatDice(result))
 	}
 
-	if err == nil && g.Current().CanReroll() && result.Sum <= 4 {
+	if err == nil && player.CanReroll() && !player.Rerolled && result.Sum <= 4 {
 		result, err = g.Reroll()
 		if err == nil {
-			log = append(log, g.Current().Name+" перебрасывает: "+FormatDice(result))
+			log = append(log, player.Name+" перебрасывает: "+FormatDice(result))
 		}
 	}
 
 	actLog := g.ActivateCards()
 	log = append(log, actLog...)
 
-	player := g.Current()
 	bought := false
-
 	phase := aiCurrentPhase(player)
 
 	if lm := g.aiPickLandmark(phase, player); lm != "" {
@@ -53,11 +53,50 @@ func (g *Game) DoAITurn() []string {
 
 	if !bought {
 		log = append(log, fmt.Sprintf("%s ничего не покупает", player.Name))
-		g.Phase = PhaseEnd
 	}
 
 	g.EndTurn()
 	return log
+}
+
+func aiChooseDiceCount(p *Player) int {
+	if !p.CanRollTwoDice() {
+		return 1
+	}
+
+	// Expected income = sum(card.EffectValue * P(roll lands on card.Numbers)).
+	// 1 die: uniform 1..6, each number has P = 1/6.
+	// 2 dice: classic sum distribution 2..12.
+	twoDieProb := map[int]float64{2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 5, 9: 4, 10: 3, 11: 2, 12: 1}
+
+	income := func(prob func(n int) float64) float64 {
+		total := 0.0
+		for _, c := range p.Cards {
+			value := float64(c.EffectValue)
+			for _, n := range c.Numbers {
+				total += value * prob(n)
+			}
+		}
+		return total
+	}
+
+	dice1 := income(func(n int) float64 {
+		if n >= 1 && n <= 6 {
+			return 1.0 / 6.0
+		}
+		return 0
+	})
+	dice2 := income(func(n int) float64 {
+		if p, ok := twoDieProb[n]; ok {
+			return p / 36.0
+		}
+		return 0
+	})
+
+	if dice2 > dice1 {
+		return 2
+	}
+	return 1
 }
 
 func aiCurrentPhase(p *Player) aiPhase {
@@ -150,17 +189,17 @@ func (g *Game) aiPickCard(phase aiPhase, p *Player) int {
 				return idx
 			}
 		}
-		if p.CountCardsByID("forest") >= 2 {
+		if p.CountCardsByID("forest") >= 2 || p.CountCardsByID("mine") >= 1 {
 			if idx := g.marketIdx("furniture_factory"); idx >= 0 && p.CanAfford(g.Market[idx].Card.Price) {
 				return idx
 			}
 		}
-		if p.CountCardsByID("wheat_field") >= 2 {
-			if idx := g.marketIdx("fruit_market"); idx >= 0 && p.CanAfford(g.Market[idx].Card.Price) {
+		if p.CountCardsByID("wheat_field") >= 2 || p.CountCardsByID("apple_orchard") >= 1 {
+			if idx := g.marketIdx("fruit_veg_market"); idx >= 0 && p.CanAfford(g.Market[idx].Card.Price) {
 				return idx
 			}
 		}
-		for _, id := range []string{"mine", "stadium", "tv_station", "sushi_bar"} {
+		for _, id := range []string{"mine", "stadium", "tv_station", "family_restaurant"} {
 			if idx := g.marketIdx(id); idx >= 0 && p.CanAfford(g.Market[idx].Card.Price) {
 				return idx
 			}

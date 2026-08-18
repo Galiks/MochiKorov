@@ -30,7 +30,9 @@ type GameStateResponse struct {
 	CanBuy             bool           `json:"can_buy"`
 	GameOver           bool           `json:"game_over"`
 	TotalLandmarks     int            `json:"total_landmarks"`
+	PlayersCount       int            `json:"players_count"`
 	YourID             int            `json:"your_id"`
+	ExtraTurn          bool           `json:"extra_turn"`
 }
 
 func toPlayerState(p *Player, currentID int) PlayerState {
@@ -50,6 +52,15 @@ func toPlayerState(p *Player, currentID int) PlayerState {
 }
 
 func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *GameStateResponse {
+	if g.Current() == nil {
+		return &GameStateResponse{
+			SessionID:      sessionID,
+			TotalLandmarks: WinTarget,
+			YourID:         yourID,
+			GameOver:       true,
+		}
+	}
+
 	players := make([]PlayerState, len(g.Players))
 	for i, p := range g.Players {
 		players[i] = toPlayerState(p, g.CurrentPlayer)
@@ -71,13 +82,11 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 		phase = "income"
 	case PhaseBuy:
 		phase = "buy"
-	case PhaseEnd:
-		phase = "end"
 	}
 
 	isHuman := g.Current().IsHuman
 	canRoll := g.Phase == PhaseRoll && isHuman
-	canReroll := g.Phase == PhaseIncome && isHuman && g.Current().CanReroll() && g.DiceResult.Sum > 0
+	canReroll := g.Phase == PhaseIncome && isHuman && g.Current().CanReroll() && !g.Current().Rerolled && g.DiceResult.Sum > 0
 	canBuy := g.Phase == PhaseBuy && isHuman && winner == nil
 
 	dice := &g.DiceResult
@@ -100,7 +109,9 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 		CanReroll:          canReroll,
 		CanBuy:             canBuy,
 		GameOver:           winner != nil,
-		TotalLandmarks:     len(AllLandmarks()),
+		TotalLandmarks:     WinTarget,
+		PlayersCount:       len(g.Players),
 		YourID:             yourID,
+		ExtraTurn:          g.ExtraTurn,
 	}
 }

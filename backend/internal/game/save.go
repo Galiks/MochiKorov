@@ -7,6 +7,7 @@ import (
 )
 
 type SaveData struct {
+	Version       int          `json:"version"`
 	Players       []SavePlayer `json:"players"`
 	CurrentPlayer int          `json:"current_player"`
 	Market        []SaveMarket `json:"market"`
@@ -15,7 +16,10 @@ type SaveData struct {
 	DiceNumbers   []int        `json:"dice_numbers,omitempty"`
 	DiceSum       int          `json:"dice_sum,omitempty"`
 	DiceCount     int          `json:"dice_count,omitempty"`
+	ExtraTurn     bool         `json:"extra_turn"`
 }
+
+const SaveVersion = 1
 
 type SavePlayer struct {
 	ID        int    `json:"id"`
@@ -24,6 +28,7 @@ type SavePlayer struct {
 	Cards     []Card `json:"cards"`
 	Landmarks []Card `json:"landmarks"`
 	IsHuman   bool   `json:"is_human"`
+	Rerolled  bool   `json:"rerolled"`
 }
 
 type SaveMarket struct {
@@ -33,12 +38,14 @@ type SaveMarket struct {
 
 func (g *Game) ToSaveData() *SaveData {
 	sd := &SaveData{
+		Version:       SaveVersion,
 		CurrentPlayer: g.CurrentPlayer,
 		Turn:          g.Turn,
 		Phase:         uint8(g.Phase),
 		DiceNumbers:   g.DiceResult.Numbers,
 		DiceSum:       g.DiceResult.Sum,
 		DiceCount:     g.DiceCount,
+		ExtraTurn:     g.ExtraTurn,
 	}
 	for _, p := range g.Players {
 		sd.Players = append(sd.Players, SavePlayer{
@@ -48,6 +55,7 @@ func (g *Game) ToSaveData() *SaveData {
 			Cards:     p.Cards,
 			Landmarks: p.Landmarks,
 			IsHuman:   p.IsHuman,
+			Rerolled:  p.Rerolled,
 		})
 	}
 	for _, m := range g.Market {
@@ -59,6 +67,8 @@ func (g *Game) ToSaveData() *SaveData {
 }
 
 func GameFromSaveData(sd *SaveData) *Game {
+	// Version 0 (legacy) and current SaveVersion share the same structure.
+	// Future versions should migrate here before deserialization.
 	players := make([]*Player, len(sd.Players))
 	for i, sp := range sd.Players {
 		players[i] = &Player{
@@ -68,6 +78,7 @@ func GameFromSaveData(sd *SaveData) *Game {
 			Cards:     sp.Cards,
 			Landmarks: sp.Landmarks,
 			IsHuman:   sp.IsHuman,
+			Rerolled:  sp.Rerolled,
 		}
 	}
 
@@ -83,7 +94,7 @@ func GameFromSaveData(sd *SaveData) *Game {
 	}
 
 	phase := PhaseRoll
-	if sd.Phase < uint8(PhaseEnd+1) {
+	if sd.Phase <= uint8(PhaseBuy) {
 		phase = Phase(sd.Phase)
 	}
 
@@ -100,6 +111,7 @@ func GameFromSaveData(sd *SaveData) *Game {
 		Turn:          sd.Turn,
 		DiceResult:    DiceResult{Numbers: sd.DiceNumbers, Sum: sd.DiceSum},
 		DiceCount:     diceCount,
+		ExtraTurn:     sd.ExtraTurn,
 	}
 }
 

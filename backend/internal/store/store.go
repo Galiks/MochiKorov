@@ -9,6 +9,7 @@ import (
 type LobbyPlayer struct {
 	Name  string `json:"name"`
 	Token string `json:"token,omitempty"`
+	IsBot bool   `json:"is_bot,omitempty"`
 }
 
 type Session struct {

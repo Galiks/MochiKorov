@@ -1,16 +1,11 @@
-# Environment
+dist-bin/
+node_modules/
 .env
-
-# Dependencies
-frontend/node_modules/
-
-# Build output
-frontend/dist/
-backend/mochikorov.exe
-backend/mochikorov
-
-# OS
-.DS_Store
-Thumbs.db
-.vscode/settings.json
-.vscode/settings.json
+android/.gradle/
+android/build/
+android/app/build/
+android/app/libs/mochikorov.aar
+android/local.properties
+backend/internal/api/dist/assets/
+backend/internal/api/dist/index.html
+backend/internal/api/dist/favicon.ico

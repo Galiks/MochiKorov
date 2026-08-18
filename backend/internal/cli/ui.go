@@ -8,51 +8,30 @@ import (
 	"strings"
 )
 
-func StartCardChoice(g *game.Game, reader *bufio.Reader) {
-	p := g.Current()
-	fmt.Printf("Добро пожаловать, %s! У вас %d монет.\n", p.Name, p.Money)
-	fmt.Println("Выберите стартовую карту (бесплатно):")
-	fmt.Println("  1 — Пшеничное поле (1 монета, на 1)")
-	fmt.Println("  2 — Пекарня (1 монета, на 2)")
-	fmt.Print("Ваш выбор (1-2): ")
-
-	choice := readInt(reader)
-	cardID := "wheat_field"
-	if choice == 2 {
-		cardID = "bakery"
-	}
-
-	for _, item := range g.AvailableMarket() {
-		if item.Card.ID == cardID {
-			for mi := range g.Market {
-				if g.Market[mi].Card.ID == cardID && g.Market[mi].Count > 0 {
-					g.Market[mi].Count--
-					p.BuyCard(g.Market[mi].Card)
-					p.Money += int(item.Card.Price)
-					fmt.Printf("Получено: %s\n", item.Card.Name)
-					break
-				}
-			}
-			break
-		}
-	}
-	fmt.Println()
-}
-
 func HumanTurn(g *game.Game, reader *bufio.Reader) {
 	p := g.Current()
+
+	count := 1
+	if p.CanRollTwoDice() {
+		fmt.Print("  Бросить 1 или 2 кубика? (1/2): ")
+		line, _ := reader.ReadString('\n')
+		line = strings.TrimSpace(line)
+		if line == "2" {
+			count = 2
+		}
+	}
 
 	fmt.Println("  Нажмите Enter, чтобы бросить кубики...")
 	reader.ReadString('\n')
 
-	result, err := g.Roll()
+	result, err := g.RollWith(count)
 	if err != nil {
 		fmt.Println("  Ошибка:", err)
 		return
 	}
 	fmt.Printf("  Выпало: %s\n", FormatDice(result))
 
-	if p.CanReroll() {
+	if p.CanReroll() && !p.Rerolled {
 		fmt.Print("  Перебросить? (д/Н): ")
 		line, _ := reader.ReadString('\n')
 		line = strings.TrimSpace(line)
@@ -69,6 +48,10 @@ func HumanTurn(g *game.Game, reader *bufio.Reader) {
 		fmt.Println("  " + l)
 	}
 	fmt.Printf("  Денег после дохода: %d\n", p.Money)
+
+	if g.ExtraTurn {
+		fmt.Println("  *** Дополнительный ход! ***")
+	}
 
 	for {
 		fmt.Println()
@@ -136,14 +119,9 @@ func PrintStatus(g *game.Game) {
 	fmt.Println()
 	fmt.Println("── СТАТУС ИГРОКОВ ──")
 	for _, p := range g.Players {
-		count := 0
-		for _, lm := range p.Landmarks {
-			if lm.Price > 0 {
-				count++
-			}
-		}
+		count := p.CountLandmarks()
 		fmt.Printf("  %s: %d монет, карт: %d, достопримечательностей: %d/%d\n",
-			p.Name, p.Money, len(p.Cards), count, len(game.AllLandmarks()))
+			p.Name, p.Money, len(p.Cards), count, game.WinTarget)
 	}
 	fmt.Println()
 }

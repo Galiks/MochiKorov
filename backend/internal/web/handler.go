@@ -10,16 +10,40 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"mochi_korov/internal/game"
 	"mochi_korov/internal/metrics"
 	"mochi_korov/internal/store"
+	"mochi_korov/internal/ws"
+
+	"github.com/gorilla/websocket"
 )
 
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  1024,
+	WriteBufferSize: 4096,
+	CheckOrigin:     func(r *http.Request) bool { return true },
+}
+
 type handler struct {
-	store    store.Store
-	lokiURL  string
+	store        store.Store
+	lokiURL      string
+	sessionLocks sync.Map
+	wsHub        *ws.Hub
+}
+
+func (h *handler) lockFor(sessionID string) *sync.Mutex {
+	muIface, _ := h.sessionLocks.LoadOrStore(sessionID, &sync.Mutex{})
+	return muIface.(*sync.Mutex)
+}
+
+func (h *handler) DeleteSessionLock(sessionID string) {
+	h.sessionLocks.Delete(sessionID)
+	if h.wsHub != nil {
+		h.wsHub.DeleteSession(sessionID)
+	}
 }
 
 func lokiURL() string {
@@ -130,6 +154,54 @@ func (h *handler) stateResponse(id string, g *game.Game, log []string, playerID 
 	return g.ToStateResponse(id, log, playerID)
 }
 
+func (h *handler) broadcastState(id string, g *game.Game, log []string) {
+	if h.wsHub == nil {
+		return
+	}
+	h.wsHub.Broadcast(id, func(playerID int) interface{} {
+		return h.stateResponse(id, g, log, playerID)
+	})
+}
+
+func (h *handler) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	token := r.URL.Query().Get("token")
+	if token == "" {
+		writeError(w, http.StatusUnauthorized, "missing token")
+		return
+	}
+
+	playerID, err := h.getPlayerIDByToken(id, token)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "invalid token")
+		return
+	}
+
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("ws upgrade %s: %v", id, err)
+		return
+	}
+
+	client := ws.NewClient(conn, id, playerID)
+	g, err := h.loadGame(id)
+	if err == nil {
+		client.Send(mustJSON(h.stateResponse(id, g, nil, playerID)))
+	}
+	h.wsHub.Register(client)
+	go client.WritePump()
+	go client.ReadPump(h.wsHub)
+}
+
+func mustJSON(v interface{}) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return []byte("{}")
+	}
+	return b
+}
+
 func (h *handler) loadCardSet(setName string) {
 	cards, err := h.store.LoadCardSetCards(setName)
 	if err != nil {
@@ -146,6 +218,24 @@ func (h *handler) loadCardSet(setName string) {
 	}
 }
 
+func (h *handler) handleActiveGamesReconcile(w http.ResponseWriter, r *http.Request) {
+	sessions, err := h.store.ListSessions()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	active := 0
+	for _, s := range sessions {
+		if s.GameData != nil && !s.Completed {
+			active++
+		}
+	}
+	metrics.ActiveGames.Set(float64(active))
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{"active_games": active})
+}
+
 func (h *handler) handleLobbyState(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sess, err := h.store.GetSession(id)
@@ -156,7 +246,8 @@ func (h *handler) handleLobbyState(w http.ResponseWriter, r *http.Request) {
 	players := make([]map[string]interface{}, 0, len(sess.LobbyPlayers))
 	for _, lp := range sess.LobbyPlayers {
 		players = append(players, map[string]interface{}{
-			"name": lp.Name,
+			"name":   lp.Name,
+			"is_bot": lp.IsBot,
 		})
 	}
 
@@ -274,7 +365,7 @@ func (h *handler) handleLobbyLeave(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
+func (h *handler) handleLobbyAddBot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
 	sess, err := h.store.GetSession(id)
@@ -288,25 +379,145 @@ func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	humanPlayers := sess.LobbyPlayers
-	if len(humanPlayers) < 1 {
+	token := r.Header.Get("X-Player-Token")
+	if len(sess.LobbyPlayers) == 0 || sess.LobbyPlayers[0].Token != token {
+		writeError(w, http.StatusForbidden, "только создатель может добавлять ботов")
+		return
+	}
+
+	if len(sess.LobbyPlayers) >= sess.MaxPlayers {
+		writeError(w, http.StatusBadRequest, "Комната заполнена")
+		return
+	}
+
+	botCount := 0
+	for _, lp := range sess.LobbyPlayers {
+		if lp.IsBot {
+			botCount++
+		}
+	}
+
+	players := append(sess.LobbyPlayers, store.LobbyPlayer{
+		Name:  fmt.Sprintf("Бот %d", botCount+1),
+		Token: makeToken(),
+		IsBot: true,
+	})
+	if err := h.store.SaveLobbyPlayers(id, players); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	list := make([]map[string]interface{}, 0, len(players))
+	for _, lp := range players {
+		list = append(list, map[string]interface{}{"name": lp.Name, "is_bot": lp.IsBot})
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"max_players": sess.MaxPlayers,
+		"players":     list,
+	})
+}
+
+func (h *handler) handleLobbyRemoveBot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	var req struct {
+		Idx int `json:"idx"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+
+	sess, err := h.store.GetSession(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	if sess.GameData != nil {
+		writeError(w, http.StatusBadRequest, "игра уже начата")
+		return
+	}
+
+	token := r.Header.Get("X-Player-Token")
+	if len(sess.LobbyPlayers) == 0 || sess.LobbyPlayers[0].Token != token {
+		writeError(w, http.StatusForbidden, "только создатель может удалять ботов")
+		return
+	}
+
+	if req.Idx < 0 || req.Idx >= len(sess.LobbyPlayers) {
+		writeError(w, http.StatusBadRequest, "неверный индекс игрока")
+		return
+	}
+	if !sess.LobbyPlayers[req.Idx].IsBot {
+		writeError(w, http.StatusBadRequest, "по этому индексу не бот")
+		return
+	}
+
+	players := append(sess.LobbyPlayers[:req.Idx], sess.LobbyPlayers[req.Idx+1:]...)
+	if err := h.store.SaveLobbyPlayers(id, players); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	list := make([]map[string]interface{}, 0, len(players))
+	for _, lp := range players {
+		list = append(list, map[string]interface{}{"name": lp.Name, "is_bot": lp.IsBot})
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"max_players": sess.MaxPlayers,
+		"players":     list,
+	})
+}
+
+func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	lock := h.lockFor(id)
+	lock.Lock()
+	defer lock.Unlock()
+
+	sess, err := h.store.GetSession(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	if sess.GameData != nil {
+		writeError(w, http.StatusBadRequest, "игра уже начата")
+		return
+	}
+
+	var startReq struct {
+		AutoFillBots *bool `json:"auto_fill_bots"`
+	}
+	json.NewDecoder(r.Body).Decode(&startReq)
+	autoFill := true
+	if startReq.AutoFillBots != nil {
+		autoFill = *startReq.AutoFillBots
+	}
+
+	if len(sess.LobbyPlayers) == 0 {
 		writeError(w, http.StatusBadRequest, "Нет игроков в комнате")
 		return
 	}
 
-	botCount := sess.MaxPlayers - len(humanPlayers)
-	totalPlayers := sess.MaxPlayers
-	if totalPlayers < 2 {
+	var humanDefs, botDefs []game.PlayerDef
+	for _, lp := range sess.LobbyPlayers {
+		if lp.IsBot {
+			botDefs = append(botDefs, game.PlayerDef{Name: lp.Name, IsHuman: false})
+		} else {
+			humanDefs = append(humanDefs, game.PlayerDef{Name: lp.Name, IsHuman: true})
+		}
+	}
+	defs := append(humanDefs, botDefs...)
+	if autoFill {
+		for i := len(defs); i < sess.MaxPlayers; i++ {
+			defs = append(defs, game.PlayerDef{Name: fmt.Sprintf("Бот %d", i+1), IsHuman: false})
+		}
+	}
+	if len(defs) < 2 {
 		writeError(w, http.StatusBadRequest, "Нужно минимум 2 игрока")
 		return
-	}
-
-	defs := make([]game.PlayerDef, 0, totalPlayers)
-	for _, lp := range humanPlayers {
-		defs = append(defs, game.PlayerDef{Name: lp.Name, IsHuman: true})
-	}
-	for i := 0; i < botCount; i++ {
-		defs = append(defs, game.PlayerDef{Name: fmt.Sprintf("Бот %d", i+1), IsHuman: false})
 	}
 
 	g := game.NewGame(defs)
@@ -318,9 +529,9 @@ func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
 
 	metrics.GamesStarted.Inc()
 	metrics.ActiveGames.Inc()
-	playerNames := make([]string, len(humanPlayers))
-	for i, lp := range humanPlayers {
-		playerNames[i] = lp.Name
+	playerNames := make([]string, len(defs))
+	for i, d := range defs {
+		playerNames[i] = d.Name
 	}
 	h.pushLog(id, 0, 0, "game_start", map[string]interface{}{
 		"players": playerNames,
@@ -329,7 +540,9 @@ func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
 	token := r.Header.Get("X-Player-Token")
 	playerID, _ := h.getPlayerIDByToken(id, token)
 
-	writeJSON(w, http.StatusOK, h.stateResponse(id, g, []string{"Новая игра создана"}, playerID))
+	resp := h.stateResponse(id, g, []string{"Новая игра создана"}, playerID)
+	writeJSON(w, http.StatusOK, resp)
+	h.broadcastState(id, g, []string{"Новая игра создана"})
 }
 
 func (h *handler) handleState(w http.ResponseWriter, r *http.Request) {
@@ -365,6 +578,9 @@ func (h *handler) tokenPlayerGuard(w http.ResponseWriter, r *http.Request, id st
 
 func (h *handler) handleRoll(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	lock := h.lockFor(id)
+	lock.Lock()
+	defer lock.Unlock()
 	g, playerID, ok := h.tokenPlayerGuard(w, r, id)
 	if !ok {
 		return
@@ -398,11 +614,16 @@ func (h *handler) handleRoll(w http.ResponseWriter, r *http.Request) {
 		"dice": result.Numbers, "sum": result.Sum, "player_name": g.Current().Name,
 	})
 
-	writeJSON(w, http.StatusOK, h.stateResponse(id, g, log, playerID))
+	resp := h.stateResponse(id, g, log, playerID)
+	writeJSON(w, http.StatusOK, resp)
+	h.broadcastState(id, g, log)
 }
 
 func (h *handler) handleCollect(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	lock := h.lockFor(id)
+	lock.Lock()
+	defer lock.Unlock()
 	g, playerID, ok := h.tokenPlayerGuard(w, r, id)
 	if !ok {
 		return
@@ -422,18 +643,22 @@ func (h *handler) handleCollect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	metrics.TurnsTotal.Inc()
 	for _, entry := range actLog {
 		h.pushLog(id, g.Turn, g.CurrentPlayer, "income", map[string]interface{}{
 			"message": entry, "player_name": g.Current().Name,
 		})
 	}
 
-	writeJSON(w, http.StatusOK, h.stateResponse(id, g, log, playerID))
+	resp := h.stateResponse(id, g, log, playerID)
+	writeJSON(w, http.StatusOK, resp)
+	h.broadcastState(id, g, log)
 }
 
 func (h *handler) handleReroll(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	lock := h.lockFor(id)
+	lock.Lock()
+	defer lock.Unlock()
 	g, playerID, ok := h.tokenPlayerGuard(w, r, id)
 	if !ok {
 		return
@@ -448,12 +673,7 @@ func (h *handler) handleReroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var rerollReq struct {
-		Indices []int `json:"indices"`
-	}
-	json.NewDecoder(r.Body).Decode(&rerollReq)
-
-	result, err := g.RerollDice(rerollReq.Indices)
+	result, err := g.Reroll()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -470,7 +690,6 @@ func (h *handler) handleReroll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	metrics.RerollsTotal.Inc()
-	metrics.TurnsTotal.Inc()
 	h.pushLog(id, g.Turn, g.CurrentPlayer, "reroll", map[string]interface{}{
 		"dice": result.Numbers, "sum": result.Sum, "player_name": g.Current().Name,
 	})
@@ -480,7 +699,9 @@ func (h *handler) handleReroll(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	writeJSON(w, http.StatusOK, h.stateResponse(id, g, logLines, playerID))
+	resp := h.stateResponse(id, g, logLines, playerID)
+	writeJSON(w, http.StatusOK, resp)
+	h.broadcastState(id, g, logLines)
 }
 
 func (h *handler) handleBuy(w http.ResponseWriter, r *http.Request) {
@@ -495,6 +716,10 @@ func (h *handler) handleBuy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+
+	lock := h.lockFor(id)
+	lock.Lock()
+	defer lock.Unlock()
 
 	g, playerID, ok := h.tokenPlayerGuard(w, r, id)
 	if !ok {
@@ -526,6 +751,10 @@ func (h *handler) handleBuy(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		if log == nil {
+			writeError(w, http.StatusBadRequest, "card not found in market")
+			return
+		}
 
 	case "landmark":
 		landmarks := g.AvailableLandmarks()
@@ -546,7 +775,6 @@ func (h *handler) handleBuy(w http.ResponseWriter, r *http.Request) {
 		})
 
 	case "skip":
-		g.Phase = game.PhaseEnd
 		log = []string{fmt.Sprintf("%s пропускает ход", g.Current().Name)}
 		h.pushLog(id, g.Turn, g.CurrentPlayer, "skip", map[string]interface{}{
 			"player_name": g.Current().Name,
@@ -562,17 +790,22 @@ func (h *handler) handleBuy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, h.stateResponse(id, g, log, playerID))
+	resp := h.stateResponse(id, g, log, playerID)
+	writeJSON(w, http.StatusOK, resp)
+	h.broadcastState(id, g, log)
 }
 
 func (h *handler) handleEndTurn(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	lock := h.lockFor(id)
+	lock.Lock()
+	defer lock.Unlock()
 	g, playerID, ok := h.tokenPlayerGuard(w, r, id)
 	if !ok {
 		return
 	}
 
-	if g.Phase != game.PhaseBuy && g.Phase != game.PhaseEnd {
+	if g.Phase != game.PhaseBuy {
 		writeError(w, http.StatusBadRequest, "cannot end turn now")
 		return
 	}
@@ -593,15 +826,15 @@ func (h *handler) handleEndTurn(w http.ResponseWriter, r *http.Request) {
 		turnLog := g.DoAITurn()
 		logLines = append(logLines, turnLog...)
 
-		h.pushLog(id, g.Turn, g.CurrentPlayer, "ai_turn", map[string]interface{}{
-			"player_name": playerName,
-		})
+		for _, entry := range turnLog {
+			h.pushLog(id, g.Turn, g.CurrentPlayer, "ai_turn", map[string]interface{}{
+				"message": entry, "player_name": playerName,
+			})
+		}
 
 		if g.CheckWin() != nil {
 			break
 		}
-
-		g.EndTurn()
 	}
 
 	if winner := g.CheckWin(); winner != nil {
@@ -621,5 +854,7 @@ func (h *handler) handleEndTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, h.stateResponse(id, g, logLines, playerID))
+	resp := h.stateResponse(id, g, logLines, playerID)
+	writeJSON(w, http.StatusOK, resp)
+	h.broadcastState(id, g, logLines)
 }

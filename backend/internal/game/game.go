@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"math/rand"
 	"sort"
+	"sync"
+
+	"mochi_korov/internal/metrics"
 )
 
 type Phase uint8
@@ -12,10 +15,10 @@ const (
 	PhaseRoll Phase = iota
 	PhaseIncome
 	PhaseBuy
-	PhaseEnd
 )
 
 type Game struct {
+	mu            sync.Mutex
 	Players       []*Player
 	CurrentPlayer int
 	Phase         Phase
@@ -23,6 +26,7 @@ type Game struct {
 	Turn          int
 	DiceResult    DiceResult
 	DiceCount     int
+	ExtraTurn     bool
 	winner        *Player
 }
 
@@ -35,6 +39,8 @@ type MarketCard struct {
 	Card  Card `json:"card"`
 	Count int  `json:"count"`
 }
+
+const WinTarget = 4
 
 func NewGame(defs []PlayerDef) *Game {
 	players := make([]*Player, len(defs))
@@ -51,23 +57,12 @@ func NewGame(defs []PlayerDef) *Game {
 	}
 
 	for _, p := range g.Players {
-		if p.IsHuman {
-			continue
-		}
-		giveFreeCard(g.Market, "wheat_field", p)
+		wheatField, _ := GetEstablishment("wheat_field")
+		bakery, _ := GetEstablishment("bakery")
+		p.Cards = append(p.Cards, wheatField, bakery)
 	}
 
 	return g
-}
-
-func giveFreeCard(market []MarketCard, id string, p *Player) {
-	for i := range market {
-		if market[i].Card.ID == id && market[i].Count > 0 {
-			market[i].Count--
-			p.Cards = append(p.Cards, market[i].Card)
-			return
-		}
-	}
 }
 
 func initMarket() []MarketCard {
@@ -91,16 +86,18 @@ func (g *Game) Current() *Player {
 }
 
 func (g *Game) Roll() (DiceResult, error) {
-	return g.RollWith(0)
+	return g.RollWith(1)
 }
 
-func (g *Game) RollWith(preferred int) (DiceResult, error) {
+func (g *Game) RollWith(count int) (DiceResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if count < 1 || count > 2 {
+		return DiceResult{}, fmt.Errorf("invalid dice count: %d (must be 1 or 2)", count)
+	}
 	player := g.Current()
-	count := 1
-	if preferred == 2 && player.CanRollTwoDice() {
-		count = 2
-	} else if preferred == 0 && player.CanRollTwoDice() {
-		count = 2
+	if count == 2 && !player.CanRollTwoDice() {
+		count = 1
 	}
 	result, err := RollDice(count)
 	if err != nil {
@@ -113,180 +110,190 @@ func (g *Game) RollWith(preferred int) (DiceResult, error) {
 }
 
 func (g *Game) Reroll() (DiceResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	player := g.Current()
+	if !player.CanReroll() || player.Rerolled {
+		return DiceResult{}, fmt.Errorf("player %s cannot reroll", player.Name)
+	}
 	count := g.DiceCount
 	if count == 0 {
 		count = 1
 	}
-	return g.RollWith(count)
-}
-
-func (g *Game) RerollDice(indices []int) (DiceResult, error) {
-	player := g.Current()
-	if !player.CanReroll() {
-		return DiceResult{}, fmt.Errorf("player %s cannot reroll", player.Name)
+	result, err := RollDice(count)
+	if err != nil {
+		return DiceResult{}, err
 	}
-	if len(indices) == 0 {
-		return g.RollWith(g.DiceCount)
-	}
-	for _, idx := range indices {
-		if idx >= 0 && idx < len(g.DiceResult.Numbers) {
-			g.DiceResult.Numbers[idx] = rand.Intn(6) + 1
-		}
-	}
-	g.DiceResult.Sum = 0
-	for _, n := range g.DiceResult.Numbers {
-		g.DiceResult.Sum += n
-	}
-	return g.DiceResult, nil
+	player.Rerolled = true
+	g.DiceResult = result
+	return result, nil
 }
 
 func (g *Game) ActivateCards() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	log := make([]string, 0)
 	rollSum := g.DiceResult.Sum
 	active := g.Current()
 
-	for _, player := range g.Players {
-		hasMall := player.HasShoppingMall()
+	type pendingPayment struct {
+		from   *Player
+		to     *Player
+		amount int
+		name   string
+	}
 
+	redPayments := make([]pendingPayment, 0)
+	blueGreenPayments := make([]pendingPayment, 0)
+
+	for _, player := range g.Players {
 		for _, card := range player.Cards {
 			if !card.ActivatesOn(rollSum) {
 				continue
 			}
-			if card.MinLandmark > 0 && uint8(player.CountLandmarks()) < card.MinLandmark {
-				continue
-			}
-			if card.Condition != "" && !player.OwnsLandmarkNamed(card.Condition) {
-				continue
-			}
 
-			// Цветовая активация
-			if card.Color == ColorGreen && player.ID != active.ID {
-				continue
-			}
-			if card.Color == ColorRed && player.ID == active.ID {
-				continue
-			}
-			// Фиолетовые — только в ход владельца
-			if card.Color == ColorPurple && player.ID != active.ID {
-				continue
-			}
-
-			switch card.EffectType {
-			case EffectFromBank:
-				income := int(card.EffectValue)
-				income = mallBonus(income, hasMall, card)
-				player.AddMoney(income)
-				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s", player.Name, income, card.Name))
-
-			case EffectFromActive:
-				income := int(card.EffectValue)
-				total := active.RemoveMoney(income)
-				if total < income {
-					remaining := income - total
-					n := len(g.Players)
-					for offset := 1; offset < n && remaining > 0; offset++ {
-						idx := (active.ID - offset + n) % n
-						other := g.Players[idx]
-						if other.ID == active.ID || other.ID == player.ID {
-							continue
-						}
-						taken := other.RemoveMoney(remaining)
-						total += taken
-						remaining -= taken
-					}
-				}
-				player.AddMoney(total)
-				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s", player.Name, total, card.Name))
-
-			case EffectPerPlayer:
-				income := int(card.EffectValue)
-				total := 0
-				for _, other := range g.Players {
-					if other.ID == player.ID {
-						continue
-					}
-					total += other.RemoveMoney(income)
-				}
-				player.AddMoney(total)
-				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s (каждый платит по %d)", player.Name, total, card.Name, income))
-
-			case EffectStealOne:
-				if len(g.Players) <= 1 {
+			switch card.Color {
+			case ColorRed:
+				if player.ID == active.ID {
 					continue
 				}
-				targets := make([]*Player, 0)
-				for _, other := range g.Players {
-					if other.ID != player.ID {
-						targets = append(targets, other)
-					}
-				}
-				target := targets[rand.Intn(len(targets))]
 				income := int(card.EffectValue)
-				actual := target.RemoveMoney(income)
-				player.AddMoney(actual)
-				log = append(log, fmt.Sprintf("%s крадёт %d монет(ы) у %s через %s", player.Name, actual, target.Name, card.Name))
-
-			case EffectPerRanch:
-				count := player.CountCardsByID("ranch")
-				income := int(card.EffectValue) * count
-				income = mallBonus(income, hasMall, card)
-				player.AddMoney(income)
-				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s (x%d ранчо)", player.Name, income, card.Name, count))
-
-			case EffectPerForest:
-				count := player.CountCardsByID("forest")
-				income := int(card.EffectValue) * count
-				income = mallBonus(income, hasMall, card)
-				player.AddMoney(income)
-				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s (x%d леса)", player.Name, income, card.Name, count))
-
-			case EffectPerWheat:
-				count := player.CountCardsByID("wheat_field")
-				income := int(card.EffectValue) * count
-				income = mallBonus(income, hasMall, card)
-				player.AddMoney(income)
-				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s (x%d пшеницы)", player.Name, income, card.Name, count))
-
-			case EffectPerPurple:
-				count := 0
-				for _, pc := range player.Cards {
-					if pc.Color == ColorPurple {
-						count++
-					}
+				if card.MallEligible && active.HasShoppingMall() {
+					income++
 				}
-				income := int(card.EffectValue) * count
-				income = mallBonus(income, hasMall, card)
-				player.AddMoney(income)
-				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s (x%d фиол.)", player.Name, income, card.Name, count))
+				redPayments = append(redPayments, pendingPayment{
+					from:   active,
+					to:     player,
+					amount: income,
+					name:   card.Name,
+				})
 
-			case EffectHalfOthers:
-				total := 0
-				for _, other := range g.Players {
-					if other.ID == player.ID {
+			case ColorBlue:
+				income := int(card.EffectValue)
+				if card.MallEligible && active.HasShoppingMall() {
+					income++
+				}
+				blueGreenPayments = append(blueGreenPayments, pendingPayment{
+					from:   nil,
+					to:     player,
+					amount: income,
+					name:   card.Name,
+				})
+
+			case ColorGreen:
+				if player.ID != active.ID {
+					continue
+				}
+				income := int(card.EffectValue)
+				switch card.EffectType {
+				case EffectPerRanch:
+					income *= player.CountCardsByID("ranch")
+				case EffectPerGear:
+					income *= player.CountGearCards()
+				case EffectPerWheatIcon:
+					income *= player.CountWheatIconCards()
+				}
+				if income == 0 {
+					continue
+				}
+				if card.MallEligible && active.HasShoppingMall() {
+					income++
+				}
+				blueGreenPayments = append(blueGreenPayments, pendingPayment{
+					from:   nil,
+					to:     player,
+					amount: income,
+					name:   card.Name,
+				})
+
+			case ColorPurple:
+				if player.ID != active.ID {
+					continue
+				}
+				switch card.EffectType {
+				case EffectPerPlayer:
+					income := int(card.EffectValue)
+					total := 0
+					for _, other := range g.Players {
+						if other.ID == player.ID {
+							continue
+						}
+						total += other.RemoveMoney(income)
+					}
+					player.AddMoney(total)
+					log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s (каждый платит по %d)", player.Name, total, card.Name, income))
+
+				case EffectStealOne:
+					if len(g.Players) <= 1 {
 						continue
 					}
-					half := other.Money / 2
-					total += other.RemoveMoney(half)
+					targets := make([]*Player, 0)
+					for _, other := range g.Players {
+						if other.ID != player.ID {
+							targets = append(targets, other)
+						}
+					}
+					target := targets[rand.Intn(len(targets))]
+					income := int(card.EffectValue)
+					actual := target.RemoveMoney(income)
+					player.AddMoney(actual)
+					log = append(log, fmt.Sprintf("%s крадёт %d монет(ы) у %s через %s", player.Name, actual, target.Name, card.Name))
+
+				case EffectSwapCard:
+					log = append(log, fmt.Sprintf("%s: эффект %s (обмен предприятиями) — требует выбора игрока", player.Name, card.Name))
 				}
-				total = mallBonus(total, hasMall, card)
-				player.AddMoney(total)
-				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s (половина)", player.Name, total, card.Name))
 			}
 		}
 	}
 
+	n := len(g.Players)
+	if n > 0 {
+		ccwOrder := make([]int, 0, n-1)
+		for i := 1; i < n; i++ {
+			idx := (active.ID - i + n) % n
+			ccwOrder = append(ccwOrder, idx)
+		}
+
+		for _, pIdx := range ccwOrder {
+			for pi := len(redPayments) - 1; pi >= 0; pi-- {
+				if redPayments[pi].to.ID == pIdx {
+					p := redPayments[pi]
+					taken := p.from.RemoveMoney(p.amount)
+					p.to.AddMoney(taken)
+					log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s через %s", p.to.Name, taken, p.from.Name, p.name))
+					redPayments = append(redPayments[:pi], redPayments[pi+1:]...)
+				}
+			}
+		}
+		for _, p := range redPayments {
+			taken := p.from.RemoveMoney(p.amount)
+			p.to.AddMoney(taken)
+			log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s через %s", p.to.Name, taken, p.from.Name, p.name))
+		}
+	} else {
+		for _, p := range redPayments {
+			taken := p.from.RemoveMoney(p.amount)
+			p.to.AddMoney(taken)
+			log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s через %s", p.to.Name, taken, p.from.Name, p.name))
+		}
+	}
+
+	for _, p := range blueGreenPayments {
+		p.to.AddMoney(p.amount)
+		log = append(log, fmt.Sprintf("%s получает %d монет(ы) из банка (%s)", p.to.Name, p.amount, p.name))
+	}
+
+	g.CheckDoubles()
 	g.Phase = PhaseBuy
 	return log
 }
 
-func mallBonus(base int, hasMall bool, card Card) int {
-	if hasMall && (card.Color == ColorGreen || card.Color == ColorBlue) {
-		return base + 1
-	}
-	return base
-}
-
 func (g *Game) BuyCardFromMarket(marketIndex int) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.Phase != PhaseBuy {
+		return fmt.Errorf("cannot buy in current phase")
+	}
 	player := g.Current()
 	if marketIndex < 0 || marketIndex >= len(g.Market) {
 		return fmt.Errorf("invalid market index")
@@ -298,9 +305,11 @@ func (g *Game) BuyCardFromMarket(marketIndex int) error {
 	if !player.CanAfford(item.Card.Price) {
 		return fmt.Errorf("not enough money to buy %s", item.Card.Name)
 	}
+	if item.Card.Color == ColorPurple && player.OwnsPurple(item.Card.ID) {
+		return fmt.Errorf("you already own a %s", item.Card.Name)
+	}
 	item.Count--
 	player.BuyCard(item.Card)
-	g.Phase = PhaseEnd
 	return nil
 }
 
@@ -309,6 +318,11 @@ func allLandmarkDefs() []Card {
 }
 
 func (g *Game) BuyLandmark(landmarkID string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.Phase != PhaseBuy {
+		return fmt.Errorf("cannot buy in current phase")
+	}
 	player := g.Current()
 	for _, lm := range allLandmarkDefs() {
 		if lm.ID != landmarkID {
@@ -321,7 +335,7 @@ func (g *Game) BuyLandmark(landmarkID string) error {
 			return fmt.Errorf("not enough money to buy %s", lm.Name)
 		}
 		player.BuyLandmark(lm)
-		g.Phase = PhaseEnd
+		g.checkWinLocked()
 		return nil
 	}
 	return fmt.Errorf("unknown landmark: %s", landmarkID)
@@ -357,29 +371,50 @@ func (g *Game) AvailableMarket() []MarketCard {
 			return colorOrder[ci.Color] < colorOrder[cj.Color]
 		}
 		if ci.Price != cj.Price {
-		return ci.Price < cj.Price
-	}
-	return ci.Name < cj.Name
+			return ci.Price < cj.Price
+		}
+		return ci.Name < cj.Name
 	})
 	return result
 }
 
 func (g *Game) EndTurn() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.Phase = PhaseRoll
+	g.Current().ResetReroll()
+	metrics.TurnsTotal.Inc()
+
+	if g.ExtraTurn {
+		g.ExtraTurn = false
+		return
+	}
+
 	g.CurrentPlayer = (g.CurrentPlayer + 1) % len(g.Players)
 	g.Turn++
 }
 
-func (g *Game) CheckWin() *Player {
-	target := len(allLandmarkDefs())
-	for _, p := range g.Players {
-		count := 0
-		for _, lm := range p.Landmarks {
-			if lm.Price > 0 {
-				count++
-			}
+func (g *Game) CheckDoubles() {
+	if g.ExtraTurn {
+		return
+	}
+	if len(g.DiceResult.Numbers) == 2 && g.DiceResult.Numbers[0] == g.DiceResult.Numbers[1] {
+		player := g.Current()
+		if player.HasTrainStation() && player.HasAmusementPark() {
+			g.ExtraTurn = true
 		}
-		if count >= target {
+	}
+}
+
+func (g *Game) CheckWin() *Player {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.checkWinLocked()
+}
+
+func (g *Game) checkWinLocked() *Player {
+	for _, p := range g.Players {
+		if p.CountLandmarks() >= WinTarget {
 			g.winner = p
 			return p
 		}

@@ -32,8 +32,6 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
     })
   }
 
-  const currentLandmarkCount = state.current_player?.landmark_count || 0
-
   const renderMarketCard = (item, color, index) => {
     const c = item.card
     const icon = ICONS[c.icon] || '❓'
@@ -41,14 +39,13 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
     const effectDesc = c.effect_type
       ? `+${c.effect_value} ${effectName}`
       : `+${c.effect_value} монет`
-    const isDeactivated = c.min_landmark > 0 && currentLandmarkCount < c.min_landmark
     const rot = (index % 2 === 0 ? -0.5 : 0.5) + (Math.floor(index / 2) % 2 === 0 ? 0.3 : -0.3)
     return (
       <div
         key={c.id + index}
-        className={`market-card${isDeactivated ? ' card-deactivated' : ''}`}
-        style={isDeactivated ? {} : { transform: `rotate(${rot}deg)` }}
-        onClick={() => !isDeactivated && onBuyMarket(c.id)}
+        className="market-card"
+        style={{ transform: `rotate(${rot}deg)` }}
+        onClick={() => onBuyMarket(c.id)}
         title={`${c.name} | 🎲${(c.numbers || []).join(',')} | 💰${c.price} | ${effectDesc}`}
       >
         <span className={`mc-badge color-${color}`}>{c.color}</span>

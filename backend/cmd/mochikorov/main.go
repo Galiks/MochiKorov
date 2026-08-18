@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/joho/godotenv"
 
@@ -30,8 +31,8 @@ func main() {
 	cardSetName := flag.String("cards", "base", "card set name")
 	dsn := flag.String("dsn", dsnDefault, "PostgreSQL DSN")
 	storeType := flag.String("store", "file", "store type: file or postgres")
-	dataDir := flag.String("data", "./data", "data directory (file store)")
-	distDir := flag.String("dist", "./dist", "frontend dist directory")
+	dataDir := flag.String("data", defaultDataDir(), "data directory (file store)")
+	distDir := flag.String("dist", "", "frontend dist directory (default: embedded)")
 	flag.Parse()
 
 	var st store.Store
@@ -112,7 +113,6 @@ func main() {
 			{Name: "Бот 2", IsHuman: false},
 			{Name: "Бот 3", IsHuman: false},
 		})
-		cli.StartCardChoice(g, reader)
 	}
 
 	for {
@@ -143,6 +143,14 @@ func main() {
 
 		cli.PrintStatus(g)
 	}
+}
+
+func defaultDataDir() string {
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		return "./data"
+	}
+	return filepath.Join(cfgDir, "mochikorov")
 }
 
 func loadCardSet(st store.Store, setName string) {

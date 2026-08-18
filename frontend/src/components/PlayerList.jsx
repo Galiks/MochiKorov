@@ -105,12 +105,11 @@ export default function PlayerList({ players, state, yourID }) {
                         <div className="hand-cards-grid">
                           {Object.values(colorGroups).map((g) => {
                             const c = g.card
-                            const isDeactivated = c.min_landmark > 0 && myPlayer.landmark_count < c.min_landmark
                             const tip = `${c.name} | 🎲${(c.numbers || []).join(',')} | 💰${c.price} | ${EFFECT_NAMES[c.effect_type] || 'доход'} +${c.effect_value}`
                             return (
                               <div
                                 key={c.id}
-                                className={`hand-mini-card color-${col}${isDeactivated ? ' card-deactivated' : ''}`}
+                                className={`hand-mini-card color-${col}`}
                                 title={tip}
                               >
                                 <div className="hmc-icon">{ICONS[c.icon] || '?'}</div>
