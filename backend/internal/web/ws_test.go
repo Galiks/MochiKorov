@@ -23,7 +23,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 	if err := st.SeedDefaults(); err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if _, err := st.CreateSession("test", "test", 2, "creator-token"); err != nil {
+	if _, err := st.CreateSession("test", "test", 2, "creator-token", "Тест"); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 	ts := httptest.NewServer(mux)

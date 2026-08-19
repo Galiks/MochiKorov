@@ -53,6 +53,17 @@ body {
   border-bottom: 2px solid #922b21;
 }
 
+.notice-banner {
+  background: linear-gradient(180deg, #16a085, #148f77);
+  color: white;
+  text-align: center;
+  padding: 10px 20px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  animation: fadeIn 0.3s;
+  border-bottom: 2px solid #0e6b57;
+}
+
 .loading-overlay {
   position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;

@@ -4,6 +4,7 @@ import DicePanel from './DicePanel'
 import MarketPanel from './MarketPanel'
 import PlayerList from './PlayerList'
 import LogPanel from './LogPanel'
+import MyCards from './MyCards'
 import WinnerOverlay from './WinnerOverlay'
 import LobbyScreen from './LobbyScreen'
 
@@ -15,6 +16,7 @@ export default function GameScreen({ sessionId, onBack }) {
   const [gameStarted, setGameStarted] = useState(false)
   const [eventLog, setEventLog] = useState([])
   const [error, setError] = useState(null)
+  const [notice, setNotice] = useState(null)
   const [loading, setLoading] = useState(false)
   const gameStateRef = useRef(gameState)
   const errorTimerRef = useRef(null)
@@ -24,6 +26,8 @@ export default function GameScreen({ sessionId, onBack }) {
   const logIdRef = useRef(0)
   const lastLogBatchRef = useRef({ key: '', time: 0 })
   const titleTimerRef = useRef(null)
+  const sessionEndedRef = useRef(false)
+  const noticeTimerRef = useRef(null)
 
   useEffect(() => {
     if (error) {
@@ -99,6 +103,10 @@ export default function GameScreen({ sessionId, onBack }) {
     ws.onmessage = (e) => {
       try {
         const data = JSON.parse(e.data)
+        if (data.type === 'session_ended') {
+          handleSessionEnded(data.reason)
+          return
+        }
         if (data.error) {
           setError(data.error)
           return
@@ -111,6 +119,7 @@ export default function GameScreen({ sessionId, onBack }) {
 
     ws.onclose = () => {
       wsRef.current = null
+      if (sessionEndedRef.current) return
       const delay = Math.min(1000 * Math.pow(2, wsRetryRef.current), 30000)
       wsRetryRef.current += 1
       if (wsRetryTimerRef.current) clearTimeout(wsRetryTimerRef.current)
@@ -120,7 +129,7 @@ export default function GameScreen({ sessionId, onBack }) {
     ws.onerror = (e) => {
       console.error('ws error', e)
     }
-  }, [sessionId, applyServerState])
+  }, [sessionId, applyServerState, handleSessionEnded])
 
   useEffect(() => {
     connectWs()
@@ -157,6 +166,29 @@ export default function GameScreen({ sessionId, onBack }) {
     }).catch(() => {})
     onBack()
   }, [sessionId, onBack])
+
+  const handleSessionEnded = useCallback((reason) => {
+    if (sessionEndedRef.current) return
+    sessionEndedRef.current = true
+    localStorage.removeItem(`mochi_token_${sessionId}`)
+    if (wsRef.current) {
+      wsRef.current.onclose = null
+      wsRef.current.close()
+    }
+    if (wsRetryTimerRef.current) clearTimeout(wsRetryTimerRef.current)
+    setNotice(reason === 'session_not_found' ? 'Комната больше не существует' : 'Хост закрыл комнату')
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = setTimeout(() => onBack(), 1500)
+  }, [sessionId, onBack])
+
+  const handleCloseRoom = useCallback(async () => {
+    if (!confirm('Закрыть комнату для всех игроков?')) return
+    try {
+      await api(`/api/sessions/${sessionId}`, { method: 'DELETE' })
+    } catch (e) {
+      alert(e.message)
+    }
+  }, [sessionId])
 
   const handleRoll = useCallback(async (diceCount) => {
     setLoading(true)
@@ -301,11 +333,21 @@ export default function GameScreen({ sessionId, onBack }) {
   }, [])
 
   if (!gameStarted) {
-    return <LobbyScreen sessionId={sessionId} onGameStart={handleGameStart} />
+    return (
+      <>
+        {notice && <div className="notice-banner">{notice}</div>}
+        <LobbyScreen
+          sessionId={sessionId}
+          onGameStart={handleGameStart}
+          onSessionEnded={handleSessionEnded}
+        />
+      </>
+    )
   }
 
   return (
     <div className="game-screen">
+      {notice && <div className="notice-banner">{notice}</div>}
       {error && <div className="error-banner">{error}</div>}
       {loading && <div className="loading-overlay"><div className="spinner" /></div>}
       <header>
@@ -317,32 +359,47 @@ export default function GameScreen({ sessionId, onBack }) {
           {gameState && (
             <span className="turn-display">Ход {gameState.turn + 1}</span>
           )}
+          {gameState && gameState.your_id === 0 && (
+            <button
+              className="btn-small"
+              onClick={handleCloseRoom}
+              title="Закрыть комнату для всех"
+              style={{ color: 'var(--red)' }}
+            >
+              ✕ Закрыть комнату
+            </button>
+          )}
           <button className="btn-small" onClick={handleBack}>← К сессиям</button>
         </div>
       </header>
 
       {gameState ? (
         <div className="game-layout">
+          <DicePanel
+            state={gameState}
+            isMyTurn={gameState.current_player?.id === gameState.your_id}
+            onRoll={handleRoll}
+            onReroll={handleReroll}
+            onContinue={handleContinue}
+            onSkip={handleSkip}
+          />
+
+          <MyCards
+            cards={gameState.players?.find(p => p.id === gameState.your_id)?.cards || []}
+            landmarks={gameState.players?.find(p => p.id === gameState.your_id)?.landmarks || []}
+          />
+
           <PlayerList
             players={gameState.players}
             state={gameState}
             yourID={gameState.your_id}
           />
 
-          <main className="panel-center">
-            <MarketPanel
-              state={gameState}
-              onBuyMarket={handleBuyMarket}
-              onBuyLandmark={handleBuyLandmark}
-            />
-            <DicePanel
-              state={gameState}
-              onRoll={handleRoll}
-              onReroll={handleReroll}
-              onContinue={handleContinue}
-              onSkip={handleSkip}
-            />
-          </main>
+          <MarketPanel
+            state={gameState}
+            onBuyMarket={handleBuyMarket}
+            onBuyLandmark={handleBuyLandmark}
+          />
 
           <LogPanel log={eventLog} />
         </div>

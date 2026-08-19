@@ -145,10 +145,10 @@ func (s *PostgresStore) ListSessions() ([]Session, error) {
 	return result, nil
 }
 
-func (s *PostgresStore) CreateSession(id, name string, maxPlayers int, creatorToken string) (*Session, error) {
+func (s *PostgresStore) CreateSession(id, name string, maxPlayers int, creatorToken, hostName string) (*Session, error) {
 	ctx := context.Background()
 	now := time.Now()
-	creator := LobbyPlayer{Name: name, Token: creatorToken}
+	creator := LobbyPlayer{Name: hostName, Token: creatorToken}
 	lobbyJSON, _ := json.Marshal([]LobbyPlayer{creator})
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO sessions (id, name, created_at, updated_at, max_players, lobby_players) VALUES ($1, $2, $3, $4, $5, $6)`,

@@ -29,7 +29,7 @@ function DieFace({ value, selected, clickable, onClick }) {
   )
 }
 
-export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip }) {
+export default function DicePanel({ state, isMyTurn, onRoll, onReroll, onContinue, onSkip }) {
   const [diceCount, setDiceCount] = useState(1)
   const [selectedDice, setSelectedDice] = useState([])
 
@@ -87,17 +87,20 @@ export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip 
             <button className="btn-primary" onClick={handleRoll}>🎲 Бросить кубики</button>
           )}
           {state.can_reroll && (
-            <button className="btn-secondary" onClick={handleReroll}>🔄 Перебросить</button>
+            <>
+              <button className="btn-secondary" onClick={handleReroll}>🔄 Перебросить</button>
+              <button className="btn-primary" onClick={onContinue}>✓ Оставить</button>
+            </>
           )}
           {state.phase === 'income' && !state.can_reroll && (
             <button className="btn-primary" onClick={onContinue}>▶ Продолжить</button>
           )}
-          {state.can_buy && (
+          {isMyTurn && state.can_buy && (
             <button className="btn-secondary" onClick={onSkip}>⏭ Пропустить ход</button>
           )}
         </div>
 
-        {state.can_roll && (
+        {state.can_roll && canTwoDice && (
           <div className="dice-switch">
             <button
               className={`btn-dice${diceCount === 1 ? ' active' : ''}`}
@@ -106,10 +109,8 @@ export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip 
               1 кубик
             </button>
             <button
-              className={`btn-dice${diceCount === 2 ? ' active' : ''}`}
+              className="btn-dice"
               onClick={() => setDiceCount(2)}
-              disabled={!canTwoDice}
-              title={canTwoDice ? '' : 'Нужен Порт или ЖД Вокзал'}
             >
               2 кубика
             </button>

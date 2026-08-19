@@ -35,7 +35,7 @@ type Store interface {
 	Close() error
 
 	ListSessions() ([]Session, error)
-	CreateSession(id, name string, maxPlayers int, creatorToken string) (*Session, error)
+	CreateSession(id, name string, maxPlayers int, creatorToken, hostName string) (*Session, error)
 	GetSession(id string) (*Session, error)
 	DeleteSession(id string) error
 	SaveGameData(id string, data *game.SaveData) error

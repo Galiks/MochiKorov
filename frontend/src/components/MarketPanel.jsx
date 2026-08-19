@@ -1,10 +1,14 @@
 import { useState } from 'react'
 import { ICONS, CARD_COLORS, EFFECT_NAMES } from '../constants'
+import CardDetailModal from './CardDetailModal'
 
 const COLOR_ORDER = ['Blue', 'Green', 'Red', 'Purple']
 
 export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
   const [hiddenColors, setHiddenColors] = useState(new Set())
+  const [marketVisible, setMarketVisible] = useState(true)
+  const [selectedMarket, setSelectedMarket] = useState(null)
+  const [selectedLandmark, setSelectedLandmark] = useState(null)
 
   if (!state.can_buy) {
     return (
@@ -39,13 +43,11 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
     const effectDesc = c.effect_type
       ? `+${c.effect_value} ${effectName}`
       : `+${c.effect_value} монет`
-    const rot = (index % 2 === 0 ? -0.5 : 0.5) + (Math.floor(index / 2) % 2 === 0 ? 0.3 : -0.3)
     return (
       <div
         key={c.id + index}
         className="market-card"
-        style={{ transform: `rotate(${rot}deg)` }}
-        onClick={() => onBuyMarket(c.id)}
+        onClick={() => setSelectedMarket({ item, color })}
         title={`${c.name} | 🎲${(c.numbers || []).join(',')} | 💰${c.price} | ${effectDesc}`}
       >
         <span className={`mc-badge color-${color}`}>{c.color}</span>
@@ -67,8 +69,10 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
 
   return (
     <div id="center-market">
-      <h3>Рынок</h3>
-      {items.length === 0 && (state.available_landmarks || []).length === 0 ? (
+      <h3 onClick={() => setMarketVisible(!marketVisible)} style={{ cursor: 'pointer' }}>
+        Рынок {marketVisible ? '▴' : '▾'}
+      </h3>
+      {!marketVisible ? null : items.length === 0 && (state.available_landmarks || []).length === 0 ? (
         <div className="loading">Рынок пуст</div>
       ) : (
         <>
@@ -78,7 +82,6 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
               if (!colorItems || colorItems.length === 0) return null
               const cssColor = CARD_COLORS[colorName] || 'blue'
               const isHidden = hiddenColors.has(colorName)
-              const totalCount = colorItems.reduce((s, item) => s + item.count, 0)
               return (
                 <span key={colorName} style={{ display: 'contents' }}>
                   <div
@@ -86,7 +89,6 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
                     onClick={() => toggleColor(colorName)}
                   >
                     <span>{colorName}</span>
-                    <span className="cs-count">{totalCount} шт.</span>
                     <span className="cs-arrow">{isHidden ? '▶' : '▼'}</span>
                   </div>
                   {!isHidden && colorItems.map((item, idx) =>
@@ -105,8 +107,7 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
                   <div
                     key={i}
                     className="market-card landmark-card"
-                    style={{ transform: `rotate(${i % 2 === 0 ? -0.3 : 0.3}deg)` }}
-                    onClick={() => onBuyLandmark(i)}
+                    onClick={() => setSelectedLandmark({ lm, index: i })}
                     title={`${lm.name} | 💰${lm.price} монет`}
                   >
                     <span className="mc-badge color-purple">Landmark</span>
@@ -121,6 +122,23 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
             </>
           )}
         </>
+      )}
+
+      {selectedMarket && (
+        <CardDetailModal
+          card={selectedMarket.item.card}
+          count={selectedMarket.item.count}
+          onBuy={() => onBuyMarket(selectedMarket.item.card.id)}
+          onClose={() => setSelectedMarket(null)}
+        />
+      )}
+      {selectedLandmark && (
+        <CardDetailModal
+          card={selectedLandmark.lm}
+          count={1}
+          onBuy={() => onBuyLandmark(selectedLandmark.index)}
+          onClose={() => setSelectedLandmark(null)}
+        />
       )}
     </div>
   )

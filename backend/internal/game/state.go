@@ -55,7 +55,7 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 	if g.Current() == nil {
 		return &GameStateResponse{
 			SessionID:      sessionID,
-			TotalLandmarks: WinTarget,
+			TotalLandmarks: WinTarget(),
 			YourID:         yourID,
 			GameOver:       true,
 		}
@@ -109,7 +109,7 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 		CanReroll:          canReroll,
 		CanBuy:             canBuy,
 		GameOver:           winner != nil,
-		TotalLandmarks:     WinTarget,
+		TotalLandmarks:     WinTarget(),
 		PlayersCount:       len(g.Players),
 		YourID:             yourID,
 		ExtraTurn:          g.ExtraTurn,

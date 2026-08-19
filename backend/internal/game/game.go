@@ -40,7 +40,9 @@ type MarketCard struct {
 	Count int  `json:"count"`
 }
 
-const WinTarget = 4
+func WinTarget() int {
+	return len(AllLandmarks())
+}
 
 func NewGame(defs []PlayerDef) *Game {
 	players := make([]*Player, len(defs))
@@ -143,6 +145,20 @@ func (g *Game) ActivateCards() []string {
 		name   string
 	}
 
+	type aggKey struct {
+		toID int
+		name string
+	}
+
+	type aggregated struct {
+		to     *Player
+		from   *Player
+		name   string
+		amount int
+		count  int
+		isRed  bool
+	}
+
 	redPayments := make([]pendingPayment, 0)
 	blueGreenPayments := make([]pendingPayment, 0)
 
@@ -160,6 +176,7 @@ func (g *Game) ActivateCards() []string {
 				income := int(card.EffectValue)
 				if card.MallEligible && active.HasShoppingMall() {
 					income++
+					log = append(log, fmt.Sprintf("%s +1 от Торгового центра (через %s)", player.Name, card.Name))
 				}
 				redPayments = append(redPayments, pendingPayment{
 					from:   active,
@@ -172,6 +189,7 @@ func (g *Game) ActivateCards() []string {
 				income := int(card.EffectValue)
 				if card.MallEligible && active.HasShoppingMall() {
 					income++
+					log = append(log, fmt.Sprintf("%s +1 от Торгового центра (через %s)", player.Name, card.Name))
 				}
 				blueGreenPayments = append(blueGreenPayments, pendingPayment{
 					from:   nil,
@@ -198,6 +216,10 @@ func (g *Game) ActivateCards() []string {
 				}
 				if card.MallEligible && active.HasShoppingMall() {
 					income++
+					log = append(log, fmt.Sprintf("%s +1 от Торгового центра (через %s)", player.Name, card.Name))
+				}
+				if income == 0 {
+					continue
 				}
 				blueGreenPayments = append(blueGreenPayments, pendingPayment{
 					from:   nil,
@@ -246,6 +268,8 @@ func (g *Game) ActivateCards() []string {
 		}
 	}
 
+	// Group repeated activations so identical cards of the same player produce a single log line.
+	// Red payments are applied in counter-clockwise order starting from the active player.
 	n := len(g.Players)
 	if n > 0 {
 		ccwOrder := make([]int, 0, n-1)
@@ -254,33 +278,61 @@ func (g *Game) ActivateCards() []string {
 			ccwOrder = append(ccwOrder, idx)
 		}
 
+		// Merge red payments per (to, name), preserving ccw encounter order.
+		redUnique := make([]*aggregated, 0)
+		redIdx := make(map[aggKey]int)
 		for _, pIdx := range ccwOrder {
-			for pi := len(redPayments) - 1; pi >= 0; pi-- {
-				if redPayments[pi].to.ID == pIdx {
-					p := redPayments[pi]
-					taken := p.from.RemoveMoney(p.amount)
-					p.to.AddMoney(taken)
-					log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s через %s", p.to.Name, taken, p.from.Name, p.name))
-					redPayments = append(redPayments[:pi], redPayments[pi+1:]...)
+			for _, p := range redPayments {
+				if p.to.ID != pIdx {
+					continue
+				}
+				k := aggKey{toID: p.to.ID, name: p.name}
+				if i, ok := redIdx[k]; ok {
+					redUnique[i].amount += p.amount
+					redUnique[i].count++
+				} else {
+					redIdx[k] = len(redUnique)
+					redUnique = append(redUnique, &aggregated{
+						to: p.to, from: p.from, name: p.name,
+						amount: p.amount, count: 1, isRed: true,
+					})
 				}
 			}
 		}
-		for _, p := range redPayments {
-			taken := p.from.RemoveMoney(p.amount)
-			p.to.AddMoney(taken)
-			log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s через %s", p.to.Name, taken, p.from.Name, p.name))
-		}
-	} else {
-		for _, p := range redPayments {
-			taken := p.from.RemoveMoney(p.amount)
-			p.to.AddMoney(taken)
-			log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s через %s", p.to.Name, taken, p.from.Name, p.name))
+		for _, a := range redUnique {
+			taken := a.from.RemoveMoney(a.amount)
+			a.to.AddMoney(taken)
+			if a.count > 1 {
+				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s через %s (×%d)", a.to.Name, taken, a.from.Name, a.name, a.count))
+			} else {
+				log = append(log, fmt.Sprintf("%s получает %d монет(ы) от %s через %s", a.to.Name, taken, a.from.Name, a.name))
+			}
 		}
 	}
 
+	// Merge blue/green payments per (to, name), preserving first-encounter order.
+	blueGreenUnique := make([]*aggregated, 0)
+	blueGreenIdx := make(map[aggKey]int)
 	for _, p := range blueGreenPayments {
-		p.to.AddMoney(p.amount)
-		log = append(log, fmt.Sprintf("%s получает %d монет(ы) из банка (%s)", p.to.Name, p.amount, p.name))
+		k := aggKey{toID: p.to.ID, name: p.name}
+		if i, ok := blueGreenIdx[k]; ok {
+			blueGreenUnique[i].amount += p.amount
+			blueGreenUnique[i].count++
+		} else {
+			blueGreenIdx[k] = len(blueGreenUnique)
+			blueGreenUnique = append(blueGreenUnique, &aggregated{
+				to: p.to, from: p.from, name: p.name,
+				amount: p.amount, count: 1, isRed: false,
+			})
+		}
+	}
+	for _, a := range blueGreenUnique {
+		a.to.AddMoney(a.amount)
+		if a.count > 1 {
+			log = append(log, fmt.Sprintf("%s получает %d монет(ы) из банка (%s ×%d)", a.to.Name, a.amount, a.name, a.count))
+		} else {
+			log = append(log, fmt.Sprintf("%s получает %d монет(ы) из банка (%s)", a.to.Name, a.amount, a.name))
+		}
 	}
 
 	g.CheckDoubles()
@@ -406,6 +458,17 @@ func (g *Game) CheckDoubles() {
 	}
 }
 
+func (g *Game) CheckExtraTurnLog() string {
+	if g.DiceResult.Sum == 0 || len(g.DiceResult.Numbers) != 2 || g.DiceResult.Numbers[0] != g.DiceResult.Numbers[1] {
+		return ""
+	}
+	p := g.Current()
+	if p.HasTrainStation() && p.HasAmusementPark() {
+		return fmt.Sprintf("%s получает дополнительный ход (Парк развлечений + ЖД Вокзал, дубль)", p.Name)
+	}
+	return ""
+}
+
 func (g *Game) CheckWin() *Player {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -414,7 +477,7 @@ func (g *Game) CheckWin() *Player {
 
 func (g *Game) checkWinLocked() *Player {
 	for _, p := range g.Players {
-		if p.CountLandmarks() >= WinTarget {
+		if p.CountLandmarks() >= WinTarget() {
 			g.winner = p
 			return p
 		}

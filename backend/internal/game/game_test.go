@@ -615,7 +615,8 @@ func TestEndTurnExtraTurn(t *testing.T) {
 func TestCheckWin(t *testing.T) {
 	g := newTestGame()
 	player := g.Current()
-	for i := 0; i < WinTarget; i++ {
+	target := WinTarget()
+	for i := 0; i < target; i++ {
 		player.Landmarks = append(player.Landmarks,
 			Card{ID: fmt.Sprintf("lm_%d", i), Name: fmt.Sprintf("LM %d", i), Price: uint8(i + 1), Type: TypeLandmark},
 		)
@@ -999,7 +1000,8 @@ func TestBuyLandmarkTriggersCheckWin(t *testing.T) {
 	player.Money = 100
 	g.Phase = PhaseBuy
 
-	for i := 0; i < WinTarget; i++ {
+	target := WinTarget()
+	for i := 0; i < target; i++ {
 		avail := g.AvailableLandmarks()
 		if len(avail) == 0 {
 			break
@@ -1116,5 +1118,80 @@ func TestAIChooseDiceCountPrefersOneForLowNumbers(t *testing.T) {
 	)
 	if count := aiChooseDiceCount(p); count != 1 {
 		t.Fatalf("expected 1 die for low-number cards, got %d", count)
+	}
+}
+
+func TestActivateCardsAggregatesSameCard(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Money = 0
+	bakery, _ := GetEstablishment("bakery")
+	player.Cards = append(player.Cards, bakery, bakery, bakery)
+	setDice(g, 2)
+
+	log := g.ActivateCards()
+
+	aggFound := false
+	for _, line := range log {
+		if contains(line, "Пекарня") && contains(line, "×3") {
+			aggFound = true
+		}
+	}
+	if !aggFound {
+		t.Fatalf("expected aggregated log line with ×3, got: %v", log)
+	}
+	if player.Money != 3 {
+		t.Fatalf("expected 3 coins (3×1 from bakeries), got %d", player.Money)
+	}
+}
+
+func contains(s, sub string) bool {
+	return len(s) >= len(sub) && (func() bool {
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+		return false
+	})()
+}
+
+func TestWinUntilAllLandmarksBought(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Money = 100
+	g.Phase = PhaseBuy
+
+	for len(g.AvailableLandmarks()) > 0 {
+		if err := g.BuyLandmark(g.AvailableLandmarks()[0].ID); err != nil {
+			t.Fatalf("BuyLandmark failed: %v", err)
+		}
+	}
+	if len(g.AvailableLandmarks()) != 0 {
+		t.Fatalf("expected no landmarks left, got %d", len(g.AvailableLandmarks()))
+	}
+	winner := g.CheckWin()
+	if winner == nil {
+		t.Fatal("expected winner after buying all landmarks")
+	}
+}
+
+func TestNoWinWithMostButNotAllLandmarks(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Money = 100
+	g.Phase = PhaseBuy
+
+	landmarks := g.AvailableLandmarks()
+	if len(landmarks) <= 1 {
+		t.Fatalf("expected more than 1 landmark, got %d", len(landmarks))
+	}
+	for i := 0; i < len(landmarks)-1; i++ {
+		if err := g.BuyLandmark(g.AvailableLandmarks()[0].ID); err != nil {
+			t.Fatalf("BuyLandmark failed: %v", err)
+		}
+	}
+	if w := g.CheckWin(); w != nil {
+		t.Fatalf("expected NO winner with one landmark left, got %s", w.Name)
 	}
 }

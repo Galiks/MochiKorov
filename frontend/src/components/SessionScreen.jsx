@@ -67,6 +67,7 @@ export default function SessionScreen({ onJoinSession }) {
     if (!confirm(`Удалить сессию "${id}"?`)) return
     try {
       await api(`/api/sessions/${id}`, { method: 'DELETE' })
+      localStorage.removeItem(`mochi_token_${id}`)
       loadSessions()
     } catch (e) {
       alert(e.message)

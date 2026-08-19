@@ -42,6 +42,12 @@ func (h *handler) lockFor(sessionID string) *sync.Mutex {
 func (h *handler) DeleteSessionLock(sessionID string) {
 	h.sessionLocks.Delete(sessionID)
 	if h.wsHub != nil {
+		h.wsHub.Broadcast(sessionID, func(playerID int) interface{} {
+			return map[string]interface{}{
+				"type":   "session_ended",
+				"reason": "host_deleted",
+			}
+		})
 		h.wsHub.DeleteSession(sessionID)
 	}
 }
@@ -501,6 +507,12 @@ func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	token := r.Header.Get("X-Player-Token")
+	if sess.LobbyPlayers[0].Token != token {
+		writeError(w, http.StatusForbidden, "только создатель может начать игру")
+		return
+	}
+
 	var humanDefs, botDefs []game.PlayerDef
 	for _, lp := range sess.LobbyPlayers {
 		if lp.IsBot {
@@ -537,7 +549,6 @@ func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
 		"players": playerNames,
 	})
 
-	token := r.Header.Get("X-Player-Token")
 	playerID, _ := h.getPlayerIDByToken(id, token)
 
 	resp := h.stateResponse(id, g, []string{"Новая игра создана"}, playerID)

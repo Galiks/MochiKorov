@@ -115,7 +115,7 @@ func (s *FileStore) ListSessions() ([]Session, error) {
 	return result, nil
 }
 
-func (s *FileStore) CreateSession(id, name string, maxPlayers int, creatorToken string) (*Session, error) {
+func (s *FileStore) CreateSession(id, name string, maxPlayers int, creatorToken, hostName string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -131,7 +131,7 @@ func (s *FileStore) CreateSession(id, name string, maxPlayers int, creatorToken 
 		UpdatedAt:  now,
 		MaxPlayers: maxPlayers,
 		LobbyPlayers: []LobbyPlayer{
-			{Name: name, Token: creatorToken},
+			{Name: hostName, Token: creatorToken},
 		},
 	}
 

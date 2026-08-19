@@ -3,7 +3,7 @@ import { api } from '../api'
 import ShareSession from './ShareSession'
 import { useHost } from './HostContext'
 
-export default function LobbyScreen({ sessionId, onGameStart }) {
+export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded }) {
   const [lobby, setLobby] = useState(null)
   const [joinName, setJoinName] = useState('')
   const [starting, setStarting] = useState(false)
@@ -20,9 +20,13 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
       const data = await api(`/api/sessions/${sessionId}/lobby`)
       setLobby(data)
     } catch (e) {
+      if (e.message.includes('not found')) {
+        onSessionEnded('session_not_found')
+        return
+      }
       setError(e.message)
     }
-  }, [sessionId])
+  }, [sessionId, onSessionEnded])
 
   useEffect(() => {
     loadLobby()
@@ -84,6 +88,15 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
       setStarting(false)
     }
   }, [sessionId, onGameStart, autoFill])
+
+  const handleCloseRoom = useCallback(async () => {
+    if (!confirm('Закрыть комнату для всех игроков?')) return
+    try {
+      await api(`/api/sessions/${sessionId}`, { method: 'DELETE' })
+    } catch (e) {
+      alert(e.message)
+    }
+  }, [sessionId])
 
   if (!lobby) {
     return (
@@ -196,6 +209,15 @@ export default function LobbyScreen({ sessionId, onGameStart }) {
           <button className="btn-secondary" onClick={() => setShowShare(true)}>
             📤 Поделиться
           </button>
+          {isCreator && (
+            <button
+              className="btn-secondary"
+              onClick={handleCloseRoom}
+              style={{ color: 'var(--red)' }}
+            >
+              ✕ Закрыть комнату
+            </button>
+          )}
         </div>
         {isHost && (
           <div className="lobby-host-badge">🖥️ Вы — хост. Другие игроки подключаются по ссылке.</div>

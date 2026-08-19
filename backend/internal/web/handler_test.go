@@ -25,7 +25,7 @@ func newTestHandler(t *testing.T) (*handler, http.Handler, string) {
 		t.Fatalf("seed defaults: %v", err)
 	}
 
-	_, err := st.CreateSession("test", "test", 2, "creator-token")
+	_, err := st.CreateSession("test", "test", 2, "creator-token", "Тест")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestCleanupGamesReconcile(t *testing.T) {
 
 func createSessionViaStore(t *testing.T, h *handler, id string, maxPlayers int) {
 	t.Helper()
-	if _, err := h.store.CreateSession(id, id, maxPlayers, "creator-token"); err != nil {
+	if _, err := h.store.CreateSession(id, id, maxPlayers, "creator-token", "Тест"); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 }
@@ -320,5 +320,18 @@ func TestStartAutoFillFalseMin2(t *testing.T) {
 	rec := doRequest(t, mux, "POST", "/api/game/test/start", "creator-token", map[string]interface{}{"auto_fill_bots": false})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 with <2 players and no autofill, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+func TestStartRequiresCreatorToken(t *testing.T) {
+	_, mux, _ := newTestHandler(t)
+
+	rec := doRequest(t, mux, "POST", "/api/game/test/start", "wrong-token", nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-creator start, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doRequest(t, mux, "POST", "/api/game/test/start", "creator-token", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for creator start, got %d %s", rec.Code, rec.Body.String())
 	}
 }

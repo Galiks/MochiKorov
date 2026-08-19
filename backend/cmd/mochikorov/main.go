@@ -103,7 +103,7 @@ func main() {
 	}
 
 	if g == nil {
-		_, err := st.CreateSession(sessID, sessID, 4, "")
+		_, err := st.CreateSession(sessID, sessID, 4, "", "")
 		if err != nil {
 			log.Printf("Warning: create session: %v", err)
 		}

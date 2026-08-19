@@ -229,6 +229,7 @@ func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		ID         string `json:"id"`
 		Name       string `json:"name"`
 		MaxPlayers int    `json:"max_players"`
+		HostName   string `json:"host_name"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -241,6 +242,9 @@ func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	if req.Name == "" {
 		req.Name = req.ID
 	}
+	if req.HostName == "" {
+		req.HostName = req.Name
+	}
 	if req.MaxPlayers < 2 || req.MaxPlayers > 5 {
 		req.MaxPlayers = 2
 	}
@@ -249,7 +253,7 @@ func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	rand.Read(tokenBytes)
 	creatorToken := hex.EncodeToString(tokenBytes)
 
-	sess, err := h.store.CreateSession(req.ID, req.Name, req.MaxPlayers, creatorToken)
+	sess, err := h.store.CreateSession(req.ID, req.Name, req.MaxPlayers, creatorToken, req.HostName)
 	if err != nil {
 		log.Printf("create session: %v", err)
 		writeError(w, http.StatusConflict, err.Error())
@@ -274,8 +278,17 @@ func (h *handler) handleGetSession(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	sess, err := h.store.GetSession(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if len(sess.LobbyPlayers) == 0 || sess.LobbyPlayers[0].Token != r.Header.Get("X-Player-Token") {
+		writeError(w, http.StatusForbidden, "only the host can delete the room")
+		return
+	}
 	if err := h.store.DeleteSession(id); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if h.sessionCleanup != nil {

@@ -24,7 +24,7 @@ class MochiKorovService : Service() {
         startForeground(NOTIF_ID, buildNotification())
 
         val dataDir = "$filesDir/data"
-        val err = Mochikorov.StartServer(":8080", dataDir)
+        val err = Mochikorov.startServer(":8080", dataDir)
         if (err.isNotEmpty()) {
             // server failed to start: notify via channel and stop
             stopSelf()
@@ -73,7 +73,7 @@ class MochiKorovService : Service() {
     }
 
     override fun onDestroy() {
-        Mochikorov.StopServer()
+        Mochikorov.stopServer()
         super.onDestroy()
     }
 
