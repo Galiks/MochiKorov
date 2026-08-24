@@ -10,8 +10,10 @@ type PlayerState struct {
 	IsHuman          bool   `json:"is_human"`
 	LandmarkCount    int    `json:"landmark_count"`
 	CanRollTwoDice   bool   `json:"can_roll_two_dice"`
+	CanRollThreeDice bool   `json:"can_roll_three_dice"`
 	CanReroll        bool   `json:"can_reroll"`
 	ShoppingMall     bool   `json:"shopping_mall"`
+	CanUseHarbor     bool   `json:"can_use_harbor"`
 }
 
 type GameStateResponse struct {
@@ -33,6 +35,14 @@ type GameStateResponse struct {
 	PlayersCount       int            `json:"players_count"`
 	YourID             int            `json:"your_id"`
 	ExtraTurn          bool           `json:"extra_turn"`
+	SwapPending        bool           `json:"swap_pending"`
+	MovePending        bool           `json:"move_pending"`
+	DemolishPending    bool           `json:"demolish_pending"`
+	RenovatePending    bool           `json:"renovate_pending"`
+	ExhibitPending     bool           `json:"exhibit_pending"`
+	CanInvest          bool           `json:"can_invest"`
+	InvestedCoins      int            `json:"invested_coins"`
+	RenovatedType      string         `json:"renovated_type,omitempty"`
 }
 
 func toPlayerState(p *Player, currentID int) PlayerState {
@@ -45,9 +55,11 @@ func toPlayerState(p *Player, currentID int) PlayerState {
 		IsCurrent:      p.ID == currentID,
 		IsHuman:        p.IsHuman,
 		LandmarkCount:  p.CountLandmarks(),
-		CanRollTwoDice: p.CanRollTwoDice(),
-		CanReroll:      p.CanReroll(),
-		ShoppingMall:   p.HasShoppingMall(),
+CanRollTwoDice:   p.CanRollTwoDice(),
+		CanRollThreeDice: p.CanRollThreeDice(),
+		CanReroll:        p.CanReroll(),
+		ShoppingMall:     p.HasShoppingMall(),
+		CanUseHarbor:     p.HasHarbor(),
 	}
 }
 
@@ -113,5 +125,13 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 		PlayersCount:       len(g.Players),
 		YourID:             yourID,
 		ExtraTurn:          g.ExtraTurn,
+		SwapPending:        g.SwapPending,
+		MovePending:        g.MovePending,
+		DemolishPending:    g.DemolishPending,
+		RenovatePending:    g.RenovatePending,
+		ExhibitPending:     g.ExhibitPending,
+		CanInvest:          canBuy && g.Current().CountCardsByID("tech_startup") > 0 && g.Current().Money > 0 && !g.Current().InvestedThisTurn,
+		InvestedCoins:      g.Current().InvestedCoins,
+		RenovatedType:      g.RenovatedType,
 	}
 }

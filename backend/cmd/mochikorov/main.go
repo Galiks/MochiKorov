@@ -33,6 +33,7 @@ func main() {
 	storeType := flag.String("store", "file", "store type: file or postgres")
 	dataDir := flag.String("data", defaultDataDir(), "data directory (file store)")
 	distDir := flag.String("dist", "", "frontend dist directory (default: embedded)")
+	adminKey := flag.String("admin-key", os.Getenv("MOCHIKOROV_ADMIN_KEY"), "admin key for room management")
 	flag.Parse()
 
 	var st store.Store
@@ -58,7 +59,7 @@ func main() {
 
 	switch *mode {
 	case "server":
-		svr := api.NewServer(*addr, st, *distDir)
+		svr := api.NewServerWithAdminKey(*addr, st, *distDir, *adminKey)
 		if err := svr.Start(); err != nil {
 			fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 			os.Exit(1)

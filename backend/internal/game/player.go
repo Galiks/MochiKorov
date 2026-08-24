@@ -8,6 +8,8 @@ type Player struct {
 	Landmarks  []Card
 	IsHuman    bool
 	Rerolled   bool
+	InvestedCoins int
+	InvestedThisTurn bool
 }
 
 func NewPlayer(id int, name string, isHuman bool) *Player {
@@ -48,8 +50,34 @@ func (p *Player) HasHarbor() bool {
 	return p.HasLandmark(LandmarkHarbor)
 }
 
+func (p *Player) HasAirport() bool {
+	return p.HasLandmark(LandmarkAirport)
+}
+
+func (p *Player) HasCityHall() bool {
+	return p.HasLandmark(LandmarkCityHall)
+}
+
 func (p *Player) CanRollTwoDice() bool {
 	return p.HasTrainStation()
+}
+
+func (p *Player) CanRollThreeDice() bool {
+	return p.HasAirport()
+}
+
+// CountBoats returns the number of boat cards (Mackerel + Tuna boats).
+func (p *Player) CountBoats() int {
+	return p.CountCardsByID("mackerel_boat") + p.CountCardsByID("tuna_boat")
+}
+
+// CountRestaurants returns the number of Cup-icon restaurants.
+func (p *Player) CountRestaurants() int {
+	return p.CountCardsByID("cafe") +
+		p.CountCardsByID("family_restaurant") +
+		p.CountCardsByID("sushi_bar") +
+		p.CountCardsByID("pizza_joint") +
+		p.CountCardsByID("hamburger_stand")
 }
 
 func (p *Player) CanReroll() bool {
@@ -81,7 +109,12 @@ func (p *Player) CountGearCards() int {
 }
 
 func (p *Player) CountWheatIconCards() int {
-	return p.CountCardsByID("wheat_field") + p.CountCardsByID("apple_orchard")
+	return p.CountCardsByID("wheat_field") + p.CountCardsByID("apple_orchard") +
+		p.CountCardsByID("vineyard") + p.CountCardsByID("corn_field")
+}
+
+func (p *Player) CountVineyards() int {
+	return p.CountCardsByID("vineyard")
 }
 
 func (p *Player) CanAfford(price uint8) bool {

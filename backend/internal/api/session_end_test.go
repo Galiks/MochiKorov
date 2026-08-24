@@ -95,3 +95,24 @@ func TestDeleteSessionBroadcastsSessionEnded(t *testing.T) {
 		t.Fatalf("player expected reason host_deleted, got %v", playerMsg["reason"])
 	}
 }
+
+// Admin delete: any session can be deleted without the host token.
+func TestAdminDeleteSession(t *testing.T) {
+	ts := newTestServer(t)
+	token := createSession(t, ts, "admroom")
+
+	// Local request deletes without the host token.
+	delReq, _ := http.NewRequest("DELETE", ts.URL+"/api/admin/sessions/admroom", nil)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatalf("admin delete: %v", err)
+	}
+	delResp.Body.Close()
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("admin delete status = %d, want 200", delResp.StatusCode)
+	}
+	// Session is gone.
+	if code := deleteSession(t, ts, "admroom", token); code != http.StatusNotFound {
+		t.Fatalf("expected 404 after admin delete, got %d", code)
+	}
+}

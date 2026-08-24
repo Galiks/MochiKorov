@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { ICONS, CARD_COLORS, EFFECT_NAMES } from '../constants'
+import { CARD_COLORS } from '../constants'
 import CardDetailModal from './CardDetailModal'
+import CardFace from './CardFace'
 
 const COLOR_ORDER = ['Blue', 'Green', 'Red', 'Purple']
 
@@ -32,31 +33,13 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
 
   const renderMarketCard = (item, color, index) => {
     const c = item.card
-    const icon = ICONS[c.icon] || '❓'
-    const effectName = EFFECT_NAMES[c.effect_type] || ''
-    const effectDesc = c.effect_type
-      ? `+${c.effect_value} ${effectName}`
-      : `+${c.effect_value} монет`
     return (
       <div
         key={c.id + index}
         className="market-card"
         onClick={() => setSelectedMarket({ item, color })}
-        title={`${c.name} | 🎲${(c.numbers || []).join(',')} | 💰${c.price} | ${effectDesc}`}
       >
-        <span className={`mc-badge color-${color}`}>{c.color}</span>
-        <div className="mc-icon">{icon}</div>
-        <div className="mc-name">{c.name}</div>
-        <div className="mc-meta">
-          <span className="mc-price">💰 {c.price}</span>
-          <span className="mc-stock">×{item.count}</span>
-        </div>
-        {c.numbers && (
-          <div className="mc-dice">🎲{c.numbers.join(',')}</div>
-        )}
-        {effectName && (
-          <div className="mc-effect">{effectDesc}</div>
-        )}
+        <CardFace card={c} count={item.count} />
       </div>
     )
   }
@@ -104,14 +87,8 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
                     key={i}
                     className="market-card landmark-card"
                     onClick={() => setSelectedLandmark({ lm, index: i })}
-                    title={`${lm.name} | 💰${lm.price} монет`}
                   >
-                    <span className="mc-badge color-purple">Landmark</span>
-                    <div className="mc-icon">🏛️</div>
-                    <div className="mc-name">{lm.name}</div>
-                    <div className="mc-meta">
-                      <span className="mc-price">💰 {lm.price}</span>
-                    </div>
+                    <CardFace card={lm} />
                   </div>
                 ))}
               </div>
@@ -124,7 +101,10 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
         <CardDetailModal
           card={selectedMarket.item.card}
           count={selectedMarket.item.count}
-          onBuy={() => onBuyMarket(selectedMarket.item.card.id)}
+          onBuy={() => {
+            onBuyMarket(selectedMarket.item.card.id)
+            setSelectedMarket(null)
+          }}
           onClose={() => setSelectedMarket(null)}
         />
       )}
@@ -132,7 +112,10 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
         <CardDetailModal
           card={selectedLandmark.lm}
           count={1}
-          onBuy={() => onBuyLandmark(selectedLandmark.index)}
+          onBuy={() => {
+            onBuyLandmark(selectedLandmark.index)
+            setSelectedLandmark(null)
+          }}
           onClose={() => setSelectedLandmark(null)}
         />
       )}

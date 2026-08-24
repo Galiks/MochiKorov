@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import MyCards from '../components/MyCards'
 
 const wheat = {
@@ -24,8 +25,24 @@ describe('MyCards', () => {
 
   it('BUG 7: color group header does not display a count', () => {
     render(<MyCards cards={[wheat, wheat, wheat]} landmarks={[]} />)
-    // The Blue header is present but shows no card-count.
-    expect(screen.getByText('Blue')).toBeInTheDocument()
-    expect(screen.queryByText(/3/)).not.toBeInTheDocument()
+    // The Blue group header is present but shows no card-count element.
+    const header = document.querySelector('.color-group-header')
+    expect(header).toBeTruthy()
+    expect(header.querySelector('.cg-count')).toBeNull()
+    expect(header.textContent).not.toMatch(/\d/)
+    // No "×3" stock counter anywhere in the hand.
+    expect(screen.queryByText(/×3/)).not.toBeInTheDocument()
+  })
+
+  it('BUG 24.5: clicking a card opens an info modal WITHOUT the "Купить" button', async () => {
+    const user = userEvent.setup()
+    render(<MyCards cards={[wheat]} landmarks={[]} />)
+    await user.click(screen.getByText('Пшеничное поле'))
+    // Info modal opens with a "Закрыть" button and no buy button.
+    expect(screen.getByText(/Закрыть/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Купить/i)).not.toBeInTheDocument()
+    // Closing works.
+    await user.click(screen.getByText(/Закрыть/i))
+    expect(screen.queryByText(/Закрыть/i)).not.toBeInTheDocument()
   })
 })

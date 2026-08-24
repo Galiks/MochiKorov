@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { api } from '../api'
 import { safeGet, safeSet, safeRemove } from '../storage'
 import CardModal from './CardModal'
+import AdminPanel from './AdminPanel'
+import { useHost } from './HostContext'
 
 export default function SessionScreen({ onJoinSession }) {
   const [sessions, setSessions] = useState([])
@@ -11,6 +13,8 @@ export default function SessionScreen({ onJoinSession }) {
   const [maxPlayers, setMaxPlayers] = useState(2)
   const [joinName, setJoinName] = useState('')
   const [showCardModal, setShowCardModal] = useState(false)
+  const [showAdmin, setShowAdmin] = useState(false)
+  const { isHost } = useHost()
 
   const loadSessions = useCallback(async () => {
     try {
@@ -200,10 +204,16 @@ export default function SessionScreen({ onJoinSession }) {
           <button className="btn-secondary" onClick={loadSessions}>
             🔄 Обновить
           </button>
+          {isHost && (
+            <button className="btn-secondary" onClick={() => setShowAdmin(true)} style={{ color: 'var(--red)' }}>
+              🛡️ Админ
+            </button>
+          )}
         </div>
       </div>
 
       {showCardModal && <CardModal onClose={() => { setShowCardModal(false); loadSessions() }} />}
+      {showAdmin && <AdminPanel onClose={() => { setShowAdmin(false); loadSessions() }} />}
     </div>
   )
 }

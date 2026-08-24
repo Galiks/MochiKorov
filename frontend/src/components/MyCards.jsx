@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { ICONS, CARD_COLORS, EFFECT_NAMES } from '../constants'
+import { CARD_COLORS } from '../constants'
+import CardDetailModal from './CardDetailModal'
+import CardFace from './CardFace'
 
 const COLOR_ORDER = ['Blue', 'Green', 'Red', 'Purple']
 
@@ -15,6 +17,7 @@ function groupCardsByColor(cards) {
 
 export default function MyCards({ cards, landmarks }) {
   const [collapsedColors, setCollapsedColors] = useState(new Set())
+  const [selectedCard, setSelectedCard] = useState(null)
 
   const toggleColor = (color) => {
     setCollapsedColors(prev => {
@@ -50,15 +53,13 @@ export default function MyCards({ cards, landmarks }) {
                   <div className="hand-cards-grid">
                     {Object.values(colorGroups).map((g) => {
                       const c = g.card
-                      const tip = `${c.name} | 🎲${(c.numbers || []).join(',')} | 💰${c.price} | ${EFFECT_NAMES[c.effect_type] || 'доход'} +${c.effect_value}`
                       return (
                         <div
                           key={c.id}
-                          className={`hand-mini-card color-${col}`}
-                          title={tip}
+                          className="hand-mini-card"
+                          onClick={() => setSelectedCard(c)}
                         >
-                          <div className="hmc-icon">{ICONS[c.icon] || '?'}</div>
-                          <div className="hmc-name">{c.name}</div>
+                          <CardFace card={c} size="mini" />
                         </div>
                       )
                     })}
@@ -76,6 +77,15 @@ export default function MyCards({ cards, landmarks }) {
           ) : null
         )}
       </div>
+
+      {selectedCard && (
+        <CardDetailModal
+          card={selectedCard}
+          count={1}
+          readOnly
+          onClose={() => setSelectedCard(null)}
+        />
+      )}
     </aside>
   )
 }

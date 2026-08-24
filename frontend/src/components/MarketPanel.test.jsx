@@ -77,6 +77,22 @@ describe('MarketPanel', () => {
     expect(onBuy).toHaveBeenCalledTimes(1)
   })
 
+  it('BUG 24.4: the modal closes after pressing "Купить"', async () => {
+    const user = userEvent.setup()
+    render(
+      <MarketPanel
+        state={makeState()}
+        onBuyMarket={vi.fn()}
+        onBuyLandmark={vi.fn()}
+      />
+    )
+    await user.click(screen.getByText('Пшеничное поле'))
+    expect(screen.getByText(/Купить/i)).toBeInTheDocument()
+    await user.click(screen.getByText(/Купить/i))
+    // Modal should be closed after the purchase.
+    expect(screen.queryByText(/Купить/i)).not.toBeInTheDocument()
+  })
+
   it('BUG 10: pressing "Отмена" closes the modal without buying', async () => {
     const user = userEvent.setup()
     const onBuy = vi.fn()

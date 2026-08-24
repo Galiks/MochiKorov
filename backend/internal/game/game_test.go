@@ -22,6 +22,7 @@ func newTestGameNoStarterCards() *Game {
 	for _, p := range g.Players {
 		p.Cards = nil
 		p.Money = 0
+		p.Landmarks = nil
 	}
 	return g
 }
@@ -76,8 +77,12 @@ func TestNewGamePlayersStartWithWheatAndBakery(t *testing.T) {
 func TestNewGamePlayersStartWithNoLandmarks(t *testing.T) {
 	g := newTestGame()
 	for _, p := range g.Players {
-		if len(p.Landmarks) != 0 {
-			t.Fatalf("player %s should start with 0 landmarks, got %d", p.Name, len(p.Landmarks))
+		// Players start with only the free City Hall (Мэрия) landmark.
+		if len(p.Landmarks) != 1 || !p.HasCityHall() {
+			t.Fatalf("player %s should start with only City Hall, got %v", p.Name, p.Landmarks)
+		}
+		if p.CountLandmarks() != 0 {
+			t.Fatalf("City Hall must not count toward constructed landmarks, got %d", p.CountLandmarks())
 		}
 	}
 }
@@ -155,9 +160,39 @@ func TestRollWithTwoDiceWithHarborOnlyFallsBackToOne(t *testing.T) {
 
 func TestInvalidDiceCount(t *testing.T) {
 	g := newTestGame()
-	_, err := g.RollWith(3)
+	_, err := g.RollWith(4)
 	if err == nil {
-		t.Fatal("expected error for invalid dice count 3")
+		t.Fatal("expected error for invalid dice count 4")
+	}
+	_, err = g.RollWith(0)
+	if err == nil {
+		t.Fatal("expected error for invalid dice count 0")
+	}
+}
+
+func TestRollWithThreeDiceFallsBackWithoutAirport(t *testing.T) {
+	g := newTestGame()
+	// Without the Airport landmark, requesting 3 dice falls back to 2 (or 1 without train station).
+	result, err := g.RollWith(3)
+	if err != nil {
+		t.Fatalf("RollWith(3) failed: %v", err)
+	}
+	if len(result.Numbers) > 2 {
+		t.Fatalf("expected fallback to <=2 dice without airport, got %d", len(result.Numbers))
+	}
+}
+
+func TestRollWithThreeDiceWithAirport(t *testing.T) {
+	g := newTestGame()
+	g.Current().Landmarks = append(g.Current().Landmarks,
+		Card{ID: "airport", Name: string(LandmarkAirport), Price: 30, Type: TypeLandmark},
+	)
+	result, err := g.RollWith(3)
+	if err != nil {
+		t.Fatalf("RollWith(3) with airport failed: %v", err)
+	}
+	if len(result.Numbers) != 3 {
+		t.Fatalf("expected 3 dice with airport, got %d", len(result.Numbers))
 	}
 }
 

@@ -312,23 +312,43 @@ func (s *FileStore) SeedDefaults() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, exists := s.cardSets["base"]; exists {
-		return nil
-	}
-
 	if err := s.ensureDirs(); err != nil {
 		return err
 	}
 
 	now := time.Now()
-	cards := game.DefaultEstablishments()
-	cards = append(cards, game.DefaultLandmarks()...)
+	defaults := game.DefaultEstablishments()
+	defaults = append(defaults, game.DefaultLandmarks()...)
+
+	if cs, exists := s.cardSets["base"]; exists {
+		// Migration: add any newly-introduced cards to an existing "base" set.
+		have := map[string]bool{}
+		for _, c := range cs.Cards {
+			have[c.ID] = true
+		}
+		added := false
+		for _, c := range defaults {
+			if !have[c.ID] {
+				cs.Cards = append(cs.Cards, c)
+				added = true
+			}
+		}
+		if added {
+			cs.UpdatedAt = now
+			if err := s.saveCardSet(cs); err != nil {
+				return err
+			}
+			s.cardSets["base"] = cs
+		}
+		return nil
+	}
+
 	cs := &CardSet{
 		ID:        "base",
 		Name:      "Базовый набор",
 		CreatedAt: now,
 		UpdatedAt: now,
-		Cards:     cards,
+		Cards:     defaults,
 	}
 	if err := s.saveCardSet(cs); err != nil {
 		return err

@@ -104,4 +104,122 @@ describe('DicePanel', () => {
     )
     expect(screen.queryByText(/2 кубика/i)).not.toBeInTheDocument()
   })
+
+  it('BUG 24.3: does NOT show "Бросить кубики" for an inactive player even when can_roll is true', () => {
+    render(
+      <DicePanel
+        state={makeState({ phase: 'roll', can_roll: true })}
+        isMyTurn={false}
+        onRoll={vi.fn()}
+        onReroll={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />
+    )
+    expect(screen.queryByText(/Бросить кубики/i)).not.toBeInTheDocument()
+  })
+
+  it('BUG 24.3: shows "Бросить кубики" button only for the active player', () => {
+    render(
+      <DicePanel
+        state={makeState({ phase: 'roll', can_roll: true })}
+        isMyTurn={true}
+        onRoll={vi.fn()}
+        onReroll={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('button', { name: /Бросить кубики/i })).toBeInTheDocument()
+  })
+})
+
+describe('DicePanel Harbor/Airport (24.1)', () => {
+  it('shows a 3-dice option only for a player with the Airport landmark', () => {
+    render(
+      <DicePanel
+        state={makeState({
+          phase: 'roll',
+          can_roll: true,
+          current_player: { name: 'Хост', money: 3, can_roll_two_dice: true, can_roll_three_dice: true },
+        })}
+        isMyTurn={true}
+        onRoll={vi.fn()}
+        onReroll={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('button', { name: /3 кубика/i })).toBeInTheDocument()
+  })
+
+  it('does NOT show a 3-dice option without the Airport', () => {
+    render(
+      <DicePanel
+        state={makeState({ phase: 'roll', can_roll: true })}
+        isMyTurn={true}
+        onRoll={vi.fn()}
+        onReroll={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />
+    )
+    expect(screen.queryByRole('button', { name: /3 кубика/i })).not.toBeInTheDocument()
+  })
+
+  it('shows the "Бухта: +2" checkbox only for a player with the Harbor landmark', () => {
+    render(
+      <DicePanel
+        state={makeState({
+          phase: 'roll',
+          can_roll: true,
+          current_player: { name: 'Хост', money: 3, can_roll_two_dice: false, can_use_harbor: true },
+        })}
+        isMyTurn={true}
+        onRoll={vi.fn()}
+        onReroll={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />
+    )
+    expect(screen.getByText(/Бухта/)).toBeInTheDocument()
+  })
+
+  it('passes use_harbor=true to onRoll when the checkbox is checked', async () => {
+    const user = userEvent.setup()
+    const onRoll = vi.fn()
+    render(
+      <DicePanel
+        state={makeState({
+          phase: 'roll',
+          can_roll: true,
+          current_player: { name: 'Хост', money: 3, can_use_harbor: true },
+        })}
+        isMyTurn={true}
+        onRoll={onRoll}
+        onReroll={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />
+    )
+    await user.click(screen.getByText(/Бухта/))
+    await user.click(screen.getByRole('button', { name: /Бросить кубики/i }))
+    expect(onRoll).toHaveBeenCalledWith(1, true)
+  })
+})
+
+describe('DicePanel income phase (UI completeness)', () => {
+  it('shows the "Продолжить" button in the income phase when no reroll is available', () => {
+    render(
+      <DicePanel
+        state={makeState({ phase: 'income', can_reroll: false, dice: { numbers: [4], sum: 4 } })}
+        isMyTurn={true}
+        onRoll={vi.fn()}
+        onReroll={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('button', { name: /Продолжить/i })).toBeInTheDocument()
+  })
 })

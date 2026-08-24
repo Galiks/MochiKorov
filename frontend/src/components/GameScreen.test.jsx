@@ -99,4 +99,37 @@ describe('GameScreen', () => {
     expect(playersIdx).toBeGreaterThan(myCardsIdx)
     expect(marketIdx).toBeGreaterThan(playersIdx)
   })
+
+  it('UI completeness: renders all panels (dice, cards, players, market, events) with full state', async () => {
+    const fullState = makeState()
+    fullState.phase = 'buy'
+    fullState.can_buy = true
+    fullState.can_roll = false
+    fullState.market = [{ card: { id: 'ranch', name: 'Ранчо', icon: 'Ранчо', color: 'Blue', numbers: [2], price: 1, effect_type: 2, effect_value: 1 }, count: 6 }]
+    fullState.available_landmarks = [{ id: 'train_station', name: 'ЖД ВОКЗАЛ', price: 4, color: 'Purple', type: 'landmark' }]
+    fullState.players[0].cards = [
+      { id: 'wheat_field', name: 'Пшеничное поле', icon: 'Пшеница', color: 'Blue', numbers: [1], price: 1, effect_type: 2, effect_value: 1 },
+      { id: 'bakery', name: 'Пекарня', icon: 'Пекарня', color: 'Green', numbers: [2, 3], price: 1, effect_type: 2, effect_value: 1 },
+    ]
+    fullState.players[0].landmarks = [{ id: 'city_hall', name: 'Мэрия', price: 0, type: 'landmark' }]
+    fullState.log = ['Новая игра создана', 'Хост бросает кубики: 4']
+    api.mockResolvedValue(fullState)
+    render(<GameScreen sessionId="test" onBack={vi.fn()} />)
+
+    await waitFor(() => expect(screen.getByText('Мои карты')).toBeInTheDocument())
+    // All panels present.
+    expect(screen.getByText('Мои карты')).toBeInTheDocument()
+    expect(screen.getByText('Игроки')).toBeInTheDocument()
+    expect(screen.getByText(/Рынок/)).toBeInTheDocument()
+    expect(screen.getByText(/События/)).toBeInTheDocument()
+    // Market content: establishment + landmark.
+    expect(screen.getByText('Ранчо')).toBeInTheDocument()
+    expect(screen.getByText('ЖД ВОКЗАЛ')).toBeInTheDocument()
+    // My cards: own card names.
+    expect(screen.getByText('Пшеничное поле')).toBeInTheDocument()
+    // Player list: opponent/player info + money.
+    expect(screen.getByText(/монет/)).toBeInTheDocument()
+    // Events log visible.
+    expect(screen.getByText(/бросает кубики/)).toBeInTheDocument()
+  })
 })

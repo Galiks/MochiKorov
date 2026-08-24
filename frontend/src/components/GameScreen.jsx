@@ -8,6 +8,8 @@ import LogPanel from './LogPanel'
 import MyCards from './MyCards'
 import WinnerOverlay from './WinnerOverlay'
 import LobbyScreen from './LobbyScreen'
+import SwapModal from './SwapModal'
+import ActionModal from './ActionModal'
 
 const BASE_TITLE = 'МАЧИ КОРО'
 const MY_TURN_TITLE = '🎲 Твой ход! — МАЧИ КОРО'
@@ -19,6 +21,8 @@ export default function GameScreen({ sessionId, onBack }) {
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [swapDismissed, setSwapDismissed] = useState(false)
+  const [actionDismissed, setActionDismissed] = useState(false)
   const gameStateRef = useRef(gameState)
   const errorTimerRef = useRef(null)
   const wsRef = useRef(null)
@@ -42,6 +46,18 @@ export default function GameScreen({ sessionId, onBack }) {
 
   useEffect(() => {
     gameStateRef.current = gameState
+  }, [gameState])
+
+  useEffect(() => {
+    if (gameState && !gameState.swap_pending) {
+      setSwapDismissed(false)
+    }
+  }, [gameState])
+
+  useEffect(() => {
+    if (gameState && !(gameState.move_pending || gameState.demolish_pending || gameState.renovate_pending || gameState.exhibit_pending)) {
+      setActionDismissed(false)
+    }
   }, [gameState])
 
   const appendLogs = useCallback((lines) => {
@@ -193,12 +209,12 @@ export default function GameScreen({ sessionId, onBack }) {
     }
   }, [sessionId])
 
-  const handleRoll = useCallback(async (diceCount) => {
+  const handleRoll = useCallback(async (diceCount, useHarbor) => {
     setLoading(true)
     try {
       let data = await api(`/api/game/${sessionId}/roll`, {
         method: 'POST',
-        body: JSON.stringify({ dice_count: diceCount }),
+        body: JSON.stringify({ dice_count: diceCount, use_harbor: !!useHarbor }),
       })
       await updateState({ data })
       if (!data.can_reroll) {
@@ -284,6 +300,40 @@ export default function GameScreen({ sessionId, onBack }) {
     }
   }, [sessionId, endTurnAndAI])
 
+  const handleSwap = useCallback(async (targetPlayer, giveCardID, takeCardID) => {
+    setLoading(true)
+    try {
+      const data = await api(`/api/game/${sessionId}/swap`, {
+        method: 'POST',
+        body: JSON.stringify({ target_player: targetPlayer, give_card_id: giveCardID, take_card_id: takeCardID }),
+      })
+      await updateState({ data })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [sessionId, updateState])
+
+  const handleCardAction = useCallback(async (action, params) => {
+    setLoading(true)
+    try {
+      const data = await api(`/api/game/${sessionId}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action, ...params }),
+      })
+      await updateState({ data })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [sessionId, updateState])
+
+  const handleInvest = useCallback(async () => {
+    await handleCardAction('invest', {})
+  }, [handleCardAction])
+
   const handleGameStart = useCallback((data) => {
     setGameState(data)
     setGameStarted(true)
@@ -343,6 +393,7 @@ export default function GameScreen({ sessionId, onBack }) {
           sessionId={sessionId}
           onGameStart={handleGameStart}
           onSessionEnded={handleSessionEnded}
+          onBack={onBack}
         />
       </>
     )
@@ -411,6 +462,43 @@ export default function GameScreen({ sessionId, onBack }) {
       {gameState?.winner && (
         <WinnerOverlay winner={gameState.winner} onClose={onBack} />
       )}
+
+      {gameState && gameState.swap_pending && isMyTurnNow(gameState) && gameState.phase === 'buy' && !swapDismissed && (
+        <SwapModal
+          state={gameState}
+          onSwap={handleSwap}
+          onSkip={() => setSwapDismissed(true)}
+        />
+      )}
+
+      {gameState && pendingAction(gameState) && isMyTurnNow(gameState) && gameState.phase === 'buy' && !actionDismissed && (
+        <ActionModal
+          action={pendingAction(gameState)}
+          state={gameState}
+          onAction={(params) => handleCardAction(pendingAction(gameState), params)}
+          onSkip={() => setActionDismissed(true)}
+        />
+      )}
+
+      {gameState && gameState.can_invest && isMyTurnNow(gameState) && gameState.phase === 'buy' && (
+        <div className="invest-bar">
+          <button className="btn-secondary" onClick={handleInvest}>
+            📈 Инвестировать 1 (вложено: {gameState.invested_coins})
+          </button>
+        </div>
+      )}
     </div>
   )
+}
+
+function isMyTurnNow(state) {
+  return state.current_player?.id === state.your_id
+}
+
+function pendingAction(state) {
+  if (state.move_pending) return 'move'
+  if (state.demolish_pending) return 'demolish'
+  if (state.renovate_pending) return 'renovate'
+  if (state.exhibit_pending) return 'exhibit'
+  return null
 }

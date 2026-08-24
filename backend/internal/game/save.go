@@ -17,6 +17,15 @@ type SaveData struct {
 	DiceSum       int          `json:"dice_sum,omitempty"`
 	DiceCount     int          `json:"dice_count,omitempty"`
 	ExtraTurn     bool         `json:"extra_turn"`
+	SwapPending   bool         `json:"swap_pending"`
+	HarborUsed    bool         `json:"harbor_used"`
+	MovePending   bool         `json:"move_pending,omitempty"`
+	DemolishPending bool       `json:"demolish_pending,omitempty"`
+	DemolishRemaining int          `json:"demolish_remaining,omitempty"`
+	RenovatePending bool       `json:"renovate_pending,omitempty"`
+	ExhibitPending  bool       `json:"exhibit_pending,omitempty"`
+	RenovatedType   string     `json:"renovated_type,omitempty"`
+	DisabledCards []string     `json:"disabled_cards,omitempty"`
 }
 
 const SaveVersion = 1
@@ -29,6 +38,8 @@ type SavePlayer struct {
 	Landmarks []Card `json:"landmarks"`
 	IsHuman   bool   `json:"is_human"`
 	Rerolled  bool   `json:"rerolled"`
+	InvestedCoins     int  `json:"invested_coins,omitempty"`
+	InvestedThisTurn  bool `json:"invested_this_turn,omitempty"`
 }
 
 type SaveMarket struct {
@@ -46,6 +57,15 @@ func (g *Game) ToSaveData() *SaveData {
 		DiceSum:       g.DiceResult.Sum,
 		DiceCount:     g.DiceCount,
 		ExtraTurn:     g.ExtraTurn,
+		SwapPending:   g.SwapPending,
+		HarborUsed:    g.HarborUsed,
+		MovePending:   g.MovePending,
+		DemolishPending: g.DemolishPending,
+		DemolishRemaining: g.DemolishRemaining,
+		RenovatePending: g.RenovatePending,
+		ExhibitPending:  g.ExhibitPending,
+		RenovatedType:   g.RenovatedType,
+		DisabledCards: g.DisabledCards,
 	}
 	for _, p := range g.Players {
 		sd.Players = append(sd.Players, SavePlayer{
@@ -56,6 +76,8 @@ func (g *Game) ToSaveData() *SaveData {
 			Landmarks: p.Landmarks,
 			IsHuman:   p.IsHuman,
 			Rerolled:  p.Rerolled,
+			InvestedCoins: p.InvestedCoins,
+			InvestedThisTurn: p.InvestedThisTurn,
 		})
 	}
 	for _, m := range g.Market {
@@ -79,10 +101,18 @@ func GameFromSaveData(sd *SaveData) *Game {
 			Landmarks: sp.Landmarks,
 			IsHuman:   sp.IsHuman,
 			Rerolled:  sp.Rerolled,
+			InvestedCoins: sp.InvestedCoins,
+			InvestedThisTurn: sp.InvestedThisTurn,
+		}
+		// Migration: every player receives the free City Hall landmark.
+		if !players[i].HasCityHall() {
+			if cityHall, ok := GetLandmark("city_hall"); ok {
+				players[i].Landmarks = append(players[i].Landmarks, cityHall)
+			}
 		}
 	}
 
-	full := initMarket()
+	full := initMarket(sd.DisabledCards)
 	for fi := range full {
 		full[fi].Count = 0
 		for _, sm := range sd.Market {
@@ -112,6 +142,15 @@ func GameFromSaveData(sd *SaveData) *Game {
 		DiceResult:    DiceResult{Numbers: sd.DiceNumbers, Sum: sd.DiceSum},
 		DiceCount:     diceCount,
 		ExtraTurn:     sd.ExtraTurn,
+		SwapPending:   sd.SwapPending,
+		HarborUsed:    sd.HarborUsed,
+		MovePending:   sd.MovePending,
+		DemolishPending: sd.DemolishPending,
+		DemolishRemaining: sd.DemolishRemaining,
+		RenovatePending: sd.RenovatePending,
+		ExhibitPending:  sd.ExhibitPending,
+		RenovatedType:   sd.RenovatedType,
+		DisabledCards: sd.DisabledCards,
 	}
 }
 

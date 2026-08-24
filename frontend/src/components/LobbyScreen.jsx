@@ -2,15 +2,18 @@ import { useState, useEffect, useCallback } from 'react'
 import { api } from '../api'
 import { safeGet, safeSet } from '../storage'
 import ShareSession from './ShareSession'
+import CardSetupModal from './CardSetupModal'
 import { useHost } from './HostContext'
 
-export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded }) {
+export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded, onBack }) {
   const [lobby, setLobby] = useState(null)
   const [joinName, setJoinName] = useState('')
   const [starting, setStarting] = useState(false)
   const [autoFill, setAutoFill] = useState(true)
   const [error, setError] = useState(null)
   const [showShare, setShowShare] = useState(false)
+  const [showCardSetup, setShowCardSetup] = useState(false)
+  const [disabledCards, setDisabledCards] = useState([])
   const { isHost } = useHost()
 
   const token = safeGet(`mochi_token_${sessionId}`)
@@ -81,14 +84,14 @@ export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded }) 
     try {
       const data = await api(`/api/game/${sessionId}/start`, {
         method: 'POST',
-        body: JSON.stringify({ auto_fill_bots: autoFill }),
+        body: JSON.stringify({ auto_fill_bots: autoFill, disabled_cards: disabledCards }),
       })
       onGameStart(data)
     } catch (e) {
       alert(e.message)
       setStarting(false)
     }
-  }, [sessionId, onGameStart, autoFill])
+  }, [sessionId, onGameStart, autoFill, disabledCards])
 
   const handleCloseRoom = useCallback(async () => {
     if (!confirm('Закрыть комнату для всех игроков?')) return
@@ -209,9 +212,19 @@ export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded }) 
               {starting ? '🎲 Запуск...' : '🎮 Начать игру'}
             </button>
           )}
+          {isCreator && (
+            <button className="btn-secondary" onClick={() => setShowCardSetup(true)}>
+              🃏 Карты
+            </button>
+          )}
           <button className="btn-secondary" onClick={() => setShowShare(true)}>
             📤 Поделиться
           </button>
+          {onBack && (
+            <button className="btn-secondary" onClick={onBack}>
+              ← К сессиям
+            </button>
+          )}
           {isCreator && (
             <button
               className="btn-secondary"
@@ -228,6 +241,13 @@ export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded }) 
       </div>
 
       {showShare && <ShareSession sessionId={sessionId} onClose={() => setShowShare(false)} />}
+      {showCardSetup && (
+        <CardSetupModal
+          initialDisabled={disabledCards}
+          onApply={setDisabledCards}
+          onClose={() => setShowCardSetup(false)}
+        />
+      )}
     </div>
   )
 }

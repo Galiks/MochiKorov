@@ -181,3 +181,187 @@ func containsStr(s, sub string) bool {
 	}
 	return false
 }
+
+// Bug 24.1: Business Center swap through the full HTTP handler.
+func TestSwapViaHandler(t *testing.T) {
+	h, mux, _ := newTestHandler(t)
+	startGame(t, mux, "creator-token")
+
+	// Current player activates Business Center: give it a business_center card.
+	g := grantCardToCurrent(t, h, "test", "business_center")
+	_ = g
+
+	// Roll to 6 is random, so instead force the swap pending state directly
+	// (the activation path is covered by game-level tests).
+	roll := doRequest(t, mux, "POST", "/api/game/test/roll", "creator-token", map[string]interface{}{"dice_count": 1})
+	if roll.Code != http.StatusOK {
+		t.Fatalf("roll failed: %d", roll.Code)
+	}
+	// Grant the bot player a forest card so a swap target exists.
+	g2 := grantCardToPlayer(t, h, "test", 1, "forest")
+	g2.SwapPending = true
+	g2.Phase = game.PhaseBuy
+	if err := h.store.SaveGameData("test", g2.ToSaveData()); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	rec := doRequest(t, mux, "POST", "/api/game/test/swap", "creator-token", map[string]interface{}{
+		"target_player": 1, "give_card_id": "bakery", "take_card_id": "forest",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("swap failed: %d %s", rec.Code, rec.Body.String())
+	}
+	state := decodeState(t, rec)
+	if state["swap_pending"] == true {
+		t.Fatal("swap_pending should be false after swap")
+	}
+	me := state["players"].([]interface{})[0].(map[string]interface{})
+	hasForest := false
+	for _, c := range me["cards"].([]interface{}) {
+		if c.(map[string]interface{})["id"] == "forest" {
+			hasForest = true
+		}
+	}
+	if !hasForest {
+		t.Fatal("expected active player to receive forest via swap")
+	}
+
+	// A second swap (no pending) must be rejected.
+	rec = doRequest(t, mux, "POST", "/api/game/test/swap", "creator-token", map[string]interface{}{
+		"target_player": 1, "give_card_id": "bakery", "take_card_id": "forest",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for swap with no pending, got %d", rec.Code)
+	}
+}
+
+func grantCardToCurrent(t *testing.T, h *handler, id, cardID string) *game.Game {
+	t.Helper()
+	sd, err := h.store.LoadGameData(id)
+	if err != nil || sd == nil {
+		t.Fatalf("load game data: %v", err)
+	}
+	g := game.GameFromSaveData(sd)
+	card, _ := game.GetEstablishment(cardID)
+	if card.ID == "" {
+		t.Fatalf("establishment %s not registered", cardID)
+	}
+	g.Current().Cards = append(g.Current().Cards, card)
+	if err := h.store.SaveGameData(id, g.ToSaveData()); err != nil {
+		t.Fatalf("save game data: %v", err)
+	}
+	return g
+}
+
+func grantCardToPlayer(t *testing.T, h *handler, id string, playerIdx int, cardID string) *game.Game {
+	t.Helper()
+	sd, err := h.store.LoadGameData(id)
+	if err != nil || sd == nil {
+		t.Fatalf("load game data: %v", err)
+	}
+	g := game.GameFromSaveData(sd)
+	card, _ := game.GetEstablishment(cardID)
+	if card.ID == "" {
+		t.Fatalf("establishment %s not registered", cardID)
+	}
+	g.Players[playerIdx].Cards = append(g.Players[playerIdx].Cards, card)
+	return g
+}
+
+// Bug 24.1: Harbor bump (+2 to the dice sum) via the HTTP handler.
+func TestHarborBumpViaHandler(t *testing.T) {
+	h, mux, _ := newTestHandler(t)
+	startGame(t, mux, "creator-token")
+	grantLandmarkToCurrent(t, h, "test", "harbor_lm")
+
+	rec := doRequest(t, mux, "POST", "/api/game/test/roll", "creator-token",
+		map[string]interface{}{"dice_count": 1, "use_harbor": true})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("roll failed: %d %s", rec.Code, rec.Body.String())
+	}
+	state := decodeState(t, rec)
+	dice := state["dice"].(map[string]interface{})
+	// Sum must be die value + 2 (bump).
+	if dice["sum"].(float64) != dice["numbers"].([]interface{})[0].(float64)+2 {
+		t.Fatalf("expected harbor bump (+2) on sum, got %v", dice["sum"])
+	}
+	logArr, _ := state["log"].([]interface{})
+	found := false
+	for _, l := range logArr {
+		if containsStr(l.(string), "Бухту") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected harbor bump log line, got %v", logArr)
+	}
+}
+
+// Card toggling: starting a game with disabled_cards excludes those cards
+// (and their dependents) from the market.
+func TestStartWithDisabledCards(t *testing.T) {
+	_, mux, _ := newTestHandler(t)
+	rec := doRequest(t, mux, "POST", "/api/game/test/start", "creator-token", map[string]interface{}{
+		"disabled_cards": []string{"vineyard"},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start failed: %d %s", rec.Code, rec.Body.String())
+	}
+	state := decodeState(t, rec)
+	market := state["market"].([]interface{})
+	for _, m := range market {
+		id := m.(map[string]interface{})["card"].(map[string]interface{})["id"]
+		if id == "vineyard" || id == "winery" {
+			t.Fatalf("disabled card %v should not be in market", id)
+		}
+	}
+}
+
+// Complex actions: invest and demolish via the /action endpoint.
+func TestCardActionViaHandler(t *testing.T) {
+	h, mux, _ := newTestHandler(t)
+	startGame(t, mux, "creator-token")
+
+	// Grant tech_startup and money so invest works in the buy phase.
+	g := grantCardToCurrent(t, h, "test", "tech_startup")
+	g.Current().Money = 10
+	g.Phase = game.PhaseBuy
+	if err := h.store.SaveGameData("test", g.ToSaveData()); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	rec := doRequest(t, mux, "POST", "/api/game/test/action", "creator-token", map[string]interface{}{"action": "invest"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("invest failed: %d %s", rec.Code, rec.Body.String())
+	}
+	state := decodeState(t, rec)
+	if state["invested_coins"] != float64(1) {
+		t.Fatalf("expected invested_coins=1, got %v", state["invested_coins"])
+	}
+
+	// Demolish requires the pending flag: force it and give a landmark.
+	g2 := grantCardToCurrent(t, h, "test", "ranch") // no-op safety
+	_ = g2
+	sd, _ := h.store.LoadGameData("test")
+	gg := game.GameFromSaveData(sd)
+	gg.DemolishPending = true
+	gg.Current().Landmarks = append(gg.Current().Landmarks,
+		game.Card{ID: "train_station", Name: string(game.LandmarkTrainStation), Price: 4, Type: game.TypeLandmark},
+	)
+	if err := h.store.SaveGameData("test", gg.ToSaveData()); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	rec = doRequest(t, mux, "POST", "/api/game/test/action", "creator-token", map[string]interface{}{"action": "demolish", "card_id": "train_station"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("demolish failed: %d %s", rec.Code, rec.Body.String())
+	}
+	state = decodeState(t, rec)
+	me := state["players"].([]interface{})[0].(map[string]interface{})
+	landmarks := me["landmarks"].([]interface{})
+	for _, lm := range landmarks {
+		if lm.(map[string]interface{})["id"] == "train_station" {
+			t.Fatal("train station should have been demolished")
+		}
+	}
+}

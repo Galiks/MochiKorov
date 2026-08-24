@@ -27,6 +27,15 @@ type Game struct {
 	DiceResult    DiceResult
 	DiceCount     int
 	ExtraTurn     bool
+	SwapPending   bool
+	HarborUsed    bool
+	MovePending   bool
+	DemolishPending bool
+	DemolishRemaining int
+	RenovatePending bool
+	ExhibitPending  bool
+	RenovatedType   string
+	DisabledCards []string
 	winner        *Player
 }
 
@@ -40,11 +49,79 @@ type MarketCard struct {
 	Count int  `json:"count"`
 }
 
+// CardDependencies maps a source card to the cards that depend on it.
+// Disabling a source card disables all of its dependents.
+var CardDependencies = map[string][]string{
+	"vineyard":              {"winery", "fruit_veg_market"},
+	"ranch":                 {"cheese_factory"},
+	"forest":                {"furniture_factory"},
+	"mine":                  {"furniture_factory"},
+	"wheat_field":           {"fruit_veg_market"},
+	"apple_orchard":         {"fruit_veg_market"},
+	"corn_field":            {"fruit_veg_market"},
+	"cafe":                  {"food_warehouse", "soda_bottling_plant"},
+	"family_restaurant":     {"food_warehouse", "soda_bottling_plant"},
+	"sushi_bar":             {"food_warehouse", "soda_bottling_plant"},
+	"pizza_joint":           {"food_warehouse", "soda_bottling_plant"},
+	"hamburger_stand":       {"food_warehouse", "soda_bottling_plant"},
+	"french_restaurant":     {"food_warehouse", "soda_bottling_plant"},
+	"harbor_lm":             {"tuna_boat"},
+}
+
+// ProtectedCards cannot be disabled (they are starting cards / free landmark).
+var ProtectedCards = map[string]bool{
+	"wheat_field": true,
+	"bakery":      true,
+	"city_hall":   true,
+}
+
+// NormalizeDisabledCards expands a disabled list with all dependents of the
+// disabled cards, removes protected cards, and returns a sorted unique list.
+func NormalizeDisabledCards(disabled []string) []string {
+	set := map[string]bool{}
+	for _, id := range disabled {
+		if !ProtectedCards[id] {
+			set[id] = true
+		}
+	}
+	changed := true
+	for changed {
+		changed = false
+		for src, deps := range CardDependencies {
+			if !set[src] {
+				continue
+			}
+			for _, d := range deps {
+				if !set[d] && !ProtectedCards[d] {
+					set[d] = true
+					changed = true
+				}
+			}
+		}
+	}
+	result := make([]string, 0, len(set))
+	for id := range set {
+		result = append(result, id)
+	}
+	sort.Strings(result)
+	return result
+}
+
 func WinTarget() int {
-	return len(AllLandmarks())
+	target := 0
+	for _, lm := range AllLandmarks() {
+		if lm.Price > 0 {
+			target++
+		}
+	}
+	return target
 }
 
 func NewGame(defs []PlayerDef) *Game {
+	return NewGameWithDisabled(defs, nil)
+}
+
+func NewGameWithDisabled(defs []PlayerDef, disabled []string) *Game {
 	players := make([]*Player, len(defs))
 	for i, def := range defs {
 		players[i] = NewPlayer(i, def.Name, def.IsHuman)
@@ -54,23 +131,34 @@ func NewGame(defs []PlayerDef) *Game {
 		Players:       players,
 		CurrentPlayer: 0,
 		Phase:         PhaseRoll,
-		Market:        initMarket(),
+		Market:        initMarket(NormalizeDisabledCards(disabled)),
 		DiceCount:     1,
+		DisabledCards: NormalizeDisabledCards(disabled),
 	}
 
 	for _, p := range g.Players {
 		wheatField, _ := GetEstablishment("wheat_field")
 		bakery, _ := GetEstablishment("bakery")
 		p.Cards = append(p.Cards, wheatField, bakery)
+		if cityHall, ok := GetLandmark("city_hall"); ok {
+			p.Landmarks = append(p.Landmarks, cityHall)
+		}
 	}
 
 	return g
 }
 
-func initMarket() []MarketCard {
+func initMarket(disabled []string) []MarketCard {
+	disabledSet := map[string]bool{}
+	for _, id := range disabled {
+		disabledSet[id] = true
+	}
 	cards := AllEstablishments()
 	result := make([]MarketCard, 0, len(cards))
 	for _, c := range cards {
+		if disabledSet[c.ID] {
+			continue
+		}
 		stock := c.DefaultStock
 		if stock == 0 {
 			stock = 6
@@ -94,12 +182,18 @@ func (g *Game) Roll() (DiceResult, error) {
 func (g *Game) RollWith(count int) (DiceResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if count < 1 || count > 2 {
-		return DiceResult{}, fmt.Errorf("invalid dice count: %d (must be 1 or 2)", count)
+	if count < 1 || count > 3 {
+		return DiceResult{}, fmt.Errorf("invalid dice count: %d (must be 1, 2 or 3)", count)
 	}
 	player := g.Current()
 	if count == 2 && !player.CanRollTwoDice() {
 		count = 1
+	}
+	if count == 3 && !player.CanRollThreeDice() {
+		count = 2
+		if !player.CanRollTwoDice() {
+			count = 1
+		}
 	}
 	result, err := RollDice(count)
 	if err != nil {
@@ -107,6 +201,7 @@ func (g *Game) RollWith(count int) (DiceResult, error) {
 	}
 	g.DiceCount = count
 	g.DiceResult = result
+	g.HarborUsed = false
 	g.Phase = PhaseIncome
 	return result, nil
 }
@@ -167,10 +262,24 @@ func (g *Game) ActivateCards() []string {
 			if !card.ActivatesOn(rollSum) {
 				continue
 			}
+			// Closed for renovation: card does not activate.
+			if g.RenovatedType != "" && card.ID == g.RenovatedType {
+				continue
+			}
 
 			switch card.Color {
 			case ColorRed:
 				if player.ID == active.ID {
+					continue
+				}
+				if card.EffectType == EffectTakeAllCoins {
+					// Member's Only Club: take all of the active player's coins
+					// if they have 3+ constructed landmarks.
+					if active.CountLandmarks() >= 3 {
+						taken := active.RemoveMoney(active.Money)
+						player.AddMoney(taken)
+						log = append(log, fmt.Sprintf("%s забирает все %d монет(ы) у %s через Закрытый клуб", player.Name, taken, active.Name))
+					}
 					continue
 				}
 				income := int(card.EffectValue)
@@ -187,9 +296,18 @@ func (g *Game) ActivateCards() []string {
 
 			case ColorBlue:
 				income := int(card.EffectValue)
+				if card.EffectType == EffectPerBoat {
+					if !player.HasHarbor() {
+						continue // Tuna Boat requires the Harbor landmark
+					}
+					income *= player.CountBoats()
+				}
 				if card.MallEligible && active.HasShoppingMall() {
 					income++
 					log = append(log, fmt.Sprintf("%s +1 от Торгового центра (через %s)", player.Name, card.Name))
+				}
+				if income == 0 {
+					continue
 				}
 				blueGreenPayments = append(blueGreenPayments, pendingPayment{
 					from:   nil,
@@ -210,6 +328,34 @@ func (g *Game) ActivateCards() []string {
 					income *= player.CountGearCards()
 				case EffectPerWheatIcon:
 					income *= player.CountWheatIconCards()
+				case EffectPerBoat:
+					income *= player.CountBoats()
+				case EffectPerRestaurant:
+					income *= player.CountRestaurants()
+				case EffectPerVineyard:
+					income *= player.CountVineyards()
+				case EffectPerRestaurantGlobal:
+					total := 0
+					for _, other := range g.Players {
+						total += other.CountRestaurants()
+					}
+					income *= total
+				case EffectPayBank:
+					// Loan Office: pay coins back to the bank.
+					actual := player.RemoveMoney(int(card.EffectValue))
+					log = append(log, fmt.Sprintf("%s платит %d монет(ы) банку (Ломбард)", player.Name, actual))
+					continue
+				case EffectMoveCard:
+					// Moving Company: must give a non-Major card to another player.
+					g.MovePending = true
+					log = append(log, fmt.Sprintf("%s: Переездная компания — выберите игрока и предприятие для передачи", player.Name))
+					continue
+				case EffectDemolish:
+					// Demolition Company: must demolish as many landmarks as copies owned.
+					g.DemolishPending = true
+					g.DemolishRemaining = player.CountCardsByID("demolition_company")
+					log = append(log, fmt.Sprintf("%s: Снос компания — выберите достопримечательность для сноса (%d)", player.Name, g.DemolishRemaining))
+					continue
 				}
 				if income == 0 {
 					continue
@@ -262,7 +408,56 @@ func (g *Game) ActivateCards() []string {
 					log = append(log, fmt.Sprintf("%s крадёт %d монет(ы) у %s через %s", player.Name, actual, target.Name, card.Name))
 
 				case EffectSwapCard:
-					log = append(log, fmt.Sprintf("%s: эффект %s (обмен предприятиями) — требует выбора игрока", player.Name, card.Name))
+					g.SwapPending = true
+					log = append(log, fmt.Sprintf("%s: Деловой центр — выберите игрока и предприятие для обмена", player.Name))
+
+				case EffectTaxHalf:
+					total := 0
+					for _, other := range g.Players {
+						if other.ID == player.ID {
+							continue
+						}
+						if other.Money >= 10 {
+							take := other.Money / 2
+							actual := other.RemoveMoney(take)
+							total += actual
+						}
+					}
+					player.AddMoney(total)
+					log = append(log, fmt.Sprintf("%s забирает %d монет(ы) через Налоговую инспекцию (у игроков с 10+ монетами)", player.Name, total))
+
+				case EffectRedistribute:
+					total := 0
+					for _, other := range g.Players {
+						total += other.Money
+					}
+					share := total / len(g.Players)
+					for _, other := range g.Players {
+						other.Money = share
+					}
+					log = append(log, fmt.Sprintf("%s: Парк — все монеты разделены поровну (%d каждому)", player.Name, share))
+
+				case EffectRenovate:
+					g.RenovatePending = true
+					log = append(log, fmt.Sprintf("%s: Реновация — выберите тип предприятий для закрытия", player.Name))
+
+				case EffectInvest:
+					// Tech Startup: every other player pays the owner's investment.
+					if player.InvestedCoins > 0 {
+						total := 0
+						for _, other := range g.Players {
+							if other.ID == player.ID {
+								continue
+							}
+							total += other.RemoveMoney(player.InvestedCoins)
+						}
+						player.AddMoney(total)
+						log = append(log, fmt.Sprintf("%s получает %d монет(ы) от Тех-стартапа (инвестиции %d×каждый)", player.Name, total, player.InvestedCoins))
+					}
+
+				case EffectExhibit:
+					g.ExhibitPending = true
+					log = append(log, fmt.Sprintf("%s: Выставочный зал — выберите предприятие для активации", player.Name))
 				}
 			}
 		}
@@ -337,6 +532,10 @@ func (g *Game) ActivateCards() []string {
 
 	g.CheckDoubles()
 	g.Phase = PhaseBuy
+	if active.HasCityHall() && active.Money == 0 {
+		active.AddMoney(1)
+		log = append(log, fmt.Sprintf("%s получает 1 монету от Мэрии (0 монет)", active.Name))
+	}
 	return log
 }
 
@@ -394,9 +593,16 @@ func (g *Game) BuyLandmark(landmarkID string) error {
 }
 
 func (g *Game) AvailableLandmarks() []Card {
+	disabledSet := map[string]bool{}
+	for _, id := range g.DisabledCards {
+		disabledSet[id] = true
+	}
 	result := make([]Card, 0)
 	player := g.Current()
 	for _, lm := range allLandmarkDefs() {
+		if disabledSet[lm.ID] {
+			continue
+		}
 		if !player.OwnsLandmarkNamed(lm.Name) {
 			result = append(result, lm)
 		}
@@ -430,11 +636,254 @@ func (g *Game) AvailableMarket() []MarketCard {
 	return result
 }
 
+// DoSwap performs the Business Center (Деловой центр) swap: the active player
+// gives one non-purple establishment and takes one non-purple establishment
+// from another player.
+func (g *Game) DoSwap(giveCardID string, targetID int, takeCardID string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.SwapPending {
+		return fmt.Errorf("no swap pending")
+	}
+	if targetID < 0 || targetID >= len(g.Players) || targetID == g.CurrentPlayer {
+		return fmt.Errorf("invalid swap target")
+	}
+	active := g.Current()
+	target := g.Players[targetID]
+
+	swapable := func(c Card) bool {
+		return !c.IsLandmark() && c.Color != ColorPurple
+	}
+
+	gi := -1
+	for i, c := range active.Cards {
+		if c.ID == giveCardID && swapable(c) {
+			gi = i
+			break
+		}
+	}
+	if gi < 0 {
+		return fmt.Errorf("card to give not found")
+	}
+
+	ti := -1
+	for i, c := range target.Cards {
+		if c.ID == takeCardID && swapable(c) {
+			ti = i
+			break
+		}
+	}
+	if ti < 0 {
+		return fmt.Errorf("card to take not found")
+	}
+
+	give := active.Cards[gi]
+	take := target.Cards[ti]
+	active.Cards[gi] = take
+	target.Cards[ti] = give
+	g.SwapPending = false
+	return nil
+}
+
+// DoMove performs the Moving Company action: the active player gives a
+// non-Major establishment to another player and receives coins from the bank.
+func (g *Game) DoMove(giveCardID string, targetID int, reward int) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.MovePending {
+		return fmt.Errorf("no move pending")
+	}
+	if targetID < 0 || targetID >= len(g.Players) || targetID == g.CurrentPlayer {
+		return fmt.Errorf("invalid move target")
+	}
+	active := g.Current()
+	target := g.Players[targetID]
+
+	gi := -1
+	for i, c := range active.Cards {
+		if c.ID == giveCardID && !c.IsLandmark() && c.Color != ColorPurple {
+			gi = i
+			break
+		}
+	}
+	if gi < 0 {
+		return fmt.Errorf("card to give not found")
+	}
+	give := active.Cards[gi]
+	active.Cards = append(active.Cards[:gi], active.Cards[gi+1:]...)
+	target.Cards = append(target.Cards, give)
+	active.AddMoney(reward)
+	g.MovePending = false
+	return nil
+}
+
+// DoDemolish performs the Demolition Company action: the active player
+// demolishes one constructed landmark (not City Hall) and receives coins.
+// Each copy of the Demolition Company requires one demolition.
+func (g *Game) DoDemolish(landmarkID string, reward int) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.DemolishPending {
+		return fmt.Errorf("no demolish pending")
+	}
+	active := g.Current()
+	li := -1
+	for i, lm := range active.Landmarks {
+		if lm.ID == landmarkID && lm.ID != "city_hall" {
+			li = i
+			break
+		}
+	}
+	if li < 0 {
+		return fmt.Errorf("landmark not found or cannot be demolished")
+	}
+	active.Landmarks = append(active.Landmarks[:li], active.Landmarks[li+1:]...)
+	active.AddMoney(reward)
+	g.DemolishRemaining--
+	if g.DemolishRemaining <= 0 {
+		g.DemolishPending = false
+	}
+	return nil
+}
+
+// DoRenovate performs the Renovation Company action: the chosen establishment
+// type is closed for renovation for everyone; the owner earns 1 coin per such
+// building from each player.
+func (g *Game) DoRenovate(cardTypeID string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.RenovatePending {
+		return fmt.Errorf("no renovation pending")
+	}
+	if _, ok := GetEstablishment(cardTypeID); !ok {
+		return fmt.Errorf("unknown establishment type")
+	}
+	active := g.Current()
+	g.RenovatedType = cardTypeID
+	earned := 0
+	for _, other := range g.Players {
+		count := other.CountCardsByID(cardTypeID)
+		if count > 0 {
+			paid := other.RemoveMoney(count)
+			earned += paid
+		}
+	}
+	active.AddMoney(earned)
+	g.RenovatePending = false
+	return nil
+}
+
+// DoInvest places one coin on the player's Tech Startup (investments).
+// Only one investment per turn.
+func (g *Game) DoInvest() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	active := g.Current()
+	if active.CountCardsByID("tech_startup") == 0 {
+		return fmt.Errorf("no tech startup")
+	}
+	if active.InvestedThisTurn {
+		return fmt.Errorf("already invested this turn")
+	}
+	if active.Money <= 0 {
+		return fmt.Errorf("not enough money to invest")
+	}
+	active.Money--
+	active.InvestedCoins++
+	active.InvestedThisTurn = true
+	return nil
+}
+
+// DoExhibit activates another non-Major establishment instead of the
+// International Exhibit Hall, then returns the hall to the market.
+func (g *Game) DoExhibit(cardID string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.ExhibitPending {
+		return fmt.Errorf("no exhibit pending")
+	}
+	card, ok := GetEstablishment(cardID)
+	if !ok || card.Color == ColorPurple {
+		return fmt.Errorf("invalid establishment to exhibit")
+	}
+	active := g.Current()
+
+	// Activate the chosen establishment exactly as if it had activated.
+	switch card.EffectType {
+	case EffectFromBank:
+		income := int(card.EffectValue)
+		if card.MallEligible && active.HasShoppingMall() {
+			income++
+		}
+		active.AddMoney(income)
+	case EffectFromActive:
+		income := int(card.EffectValue)
+		if card.MallEligible && active.HasShoppingMall() {
+			income++
+		}
+		total := 0
+		for _, other := range g.Players {
+			if other.ID == active.ID {
+				continue
+			}
+			total += other.RemoveMoney(income)
+		}
+		active.AddMoney(total)
+	case EffectPerRanch:
+		active.AddMoney(int(card.EffectValue) * active.CountCardsByID("ranch"))
+	case EffectPerGear:
+		active.AddMoney(int(card.EffectValue) * active.CountGearCards())
+	case EffectPerWheatIcon:
+		active.AddMoney(int(card.EffectValue) * active.CountWheatIconCards())
+	case EffectPerBoat:
+		if active.HasHarbor() {
+			active.AddMoney(int(card.EffectValue) * active.CountBoats())
+		}
+	case EffectPerRestaurant:
+		active.AddMoney(int(card.EffectValue) * active.CountRestaurants())
+	case EffectPerVineyard:
+		active.AddMoney(int(card.EffectValue) * active.CountVineyards())
+	case EffectPerRestaurantGlobal:
+		total := 0
+		for _, other := range g.Players {
+			total += other.CountRestaurants()
+		}
+		active.AddMoney(int(card.EffectValue) * total)
+	case EffectPayBank:
+		active.RemoveMoney(int(card.EffectValue))
+	}
+
+	// Remove the exhibit hall from the player and return it to the market.
+	exhibitID := "international_exhibit_hall"
+	for i, c := range active.Cards {
+		if c.ID == exhibitID {
+			active.Cards = append(active.Cards[:i], active.Cards[i+1:]...)
+			break
+		}
+	}
+	for i := range g.Market {
+		if g.Market[i].Card.ID == exhibitID {
+			g.Market[i].Count++
+			break
+		}
+	}
+	g.ExhibitPending = false
+	return nil
+}
+
 func (g *Game) EndTurn() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.Phase = PhaseRoll
 	g.Current().ResetReroll()
+	g.Current().InvestedThisTurn = false
+	g.SwapPending = false
+	g.MovePending = false
+	g.DemolishPending = false
+	g.DemolishRemaining = 0
+	g.RenovatePending = false
+	g.ExhibitPending = false
+	g.HarborUsed = false
 	metrics.TurnsTotal.Inc()
 
 	if g.ExtraTurn {
