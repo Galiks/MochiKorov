@@ -10,13 +10,7 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
   const [selectedMarket, setSelectedMarket] = useState(null)
   const [selectedLandmark, setSelectedLandmark] = useState(null)
 
-  if (!state.can_buy) {
-    return (
-      <div id="center-market">
-        <div className="loading">🎲 Бросьте кубики, чтобы открыть рынок</div>
-      </div>
-    )
-  }
+  const canBuy = !!state.can_buy
 
   const items = (state.market || []).filter(item => item.count > 0)
 
@@ -72,7 +66,9 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
       <h3 onClick={() => setMarketVisible(!marketVisible)} style={{ cursor: 'pointer' }}>
         Рынок {marketVisible ? '▴' : '▾'}
       </h3>
-      {!marketVisible ? null : items.length === 0 && (state.available_landmarks || []).length === 0 ? (
+      {!marketVisible ? null : !canBuy ? (
+        <div className="loading">🎲 Бросьте кубики, чтобы открыть рынок</div>
+      ) : items.length === 0 && (state.available_landmarks || []).length === 0 ? (
         <div className="loading">Рынок пуст</div>
       ) : (
         <>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '../api'
+import { safeGet, safeSet, safeRemove } from '../storage'
 import CardModal from './CardModal'
 
 export default function SessionScreen({ onJoinSession }) {
@@ -35,12 +36,15 @@ export default function SessionScreen({ onJoinSession }) {
       alert('Имя сессии может содержать только буквы, цифры, - и _')
       return
     }
+    const hostName = prompt('Введите ваше имя:')
+    if (hostName === null) return
+    const name = hostName.trim() || id
     try {
       const data = await api('/api/sessions', {
         method: 'POST',
-        body: JSON.stringify({ id, name: id, max_players: maxPlayers }),
+        body: JSON.stringify({ id, name: id, max_players: maxPlayers, host_name: name }),
       })
-      localStorage.setItem(`mochi_token_${id}`, data.token)
+      safeSet(`mochi_token_${id}`, data.token)
       setNewId('')
       onJoinSession(id)
     } catch (e) {
@@ -56,7 +60,7 @@ export default function SessionScreen({ onJoinSession }) {
         method: 'POST',
         body: JSON.stringify({ name: name.trim() }),
       })
-      localStorage.setItem(`mochi_token_${sessionId}`, data.token)
+      safeSet(`mochi_token_${sessionId}`, data.token)
       onJoinSession(sessionId)
     } catch (e) {
       alert(e.message)
@@ -67,12 +71,18 @@ export default function SessionScreen({ onJoinSession }) {
     if (!confirm(`Удалить сессию "${id}"?`)) return
     try {
       await api(`/api/sessions/${id}`, { method: 'DELETE' })
-      localStorage.removeItem(`mochi_token_${id}`)
+      safeRemove(`mochi_token_${id}`)
       loadSessions()
     } catch (e) {
       alert(e.message)
     }
   }, [loadSessions])
+
+  const isHostOf = useCallback((s) => {
+    const myToken = safeGet(`mochi_token_${s.id}`)
+    const host = (s.lobby_players || [])[0]
+    return !!myToken && !!host && host.token === myToken
+  }, [])
 
   const handleKeyDown = useCallback((e) => {
     if (e.key === 'Enter') handleCreate()
@@ -140,13 +150,15 @@ export default function SessionScreen({ onJoinSession }) {
                     {inLobby && isFull && (
                       <span style={{ fontSize: '0.75rem', color: 'var(--text2)' }}>Полная</span>
                     )}
-                    <button
-                      className="btn-small"
-                      onClick={(e) => { e.stopPropagation(); handleDelete(s.id) }}
-                      title="Удалить"
-                    >
-                      ✕
-                    </button>
+                    {isHostOf(s) && (
+                      <button
+                        className="btn-small"
+                        onClick={(e) => { e.stopPropagation(); handleDelete(s.id) }}
+                        title="Удалить"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
                 </div>
               )

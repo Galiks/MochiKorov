@@ -14,6 +14,9 @@ export default function App() {
 
   const handleJoinSession = useCallback((id) => {
     setSessionId(id)
+    const url = new URL(window.location)
+    url.searchParams.set('session', id)
+    window.history.replaceState({}, '', url.toString())
   }, [])
 
   const handleBack = useCallback(() => {

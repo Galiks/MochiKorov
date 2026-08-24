@@ -614,6 +614,9 @@ func (h *handler) handleRoll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log := []string{fmt.Sprintf("%s бросает кубики: %s", g.Current().Name, game.FormatDice(result))}
+	if len(result.Numbers) == 2 {
+		log = append(log, fmt.Sprintf("%s бросает два кубика (ЖД ВОКЗАЛ)", g.Current().Name))
+	}
 
 	if err := h.saveGame(id, g); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -648,6 +651,9 @@ func (h *handler) handleCollect(w http.ResponseWriter, r *http.Request) {
 	actLog := g.ActivateCards()
 	log := make([]string, 0)
 	log = append(log, actLog...)
+	if et := g.CheckExtraTurnLog(); et != "" {
+		log = append(log, et)
+	}
 
 	if err := h.saveGame(id, g); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -694,6 +700,9 @@ func (h *handler) handleReroll(w http.ResponseWriter, r *http.Request) {
 
 	actLog := g.ActivateCards()
 	logLines = append(logLines, actLog...)
+	if et := g.CheckExtraTurnLog(); et != "" {
+		logLines = append(logLines, et)
+	}
 
 	if err := h.saveGame(id, g); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -99,8 +99,8 @@ body {
 }
 
 @keyframes cardDeal {
-  from { transform: scale(0.8) rotate(-5deg); opacity: 0; }
-  to { transform: scale(1) rotate(0); opacity: 1; }
+  from { transform: scale(0.8); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
 }
 
 @keyframes turnGlow {
@@ -307,23 +307,41 @@ header {
 
 /* Layout */
 .game-layout {
-  display: grid;
-  grid-template-columns: 280px 1fr 300px;
+  display: flex;
+  flex-direction: column;
   gap: 16px;
   padding: 16px 24px;
-  height: calc(100vh - 56px);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .panel-players,
 .panel-center,
-.panel-logs {
+.panel-logs,
+.panel-cards,
+.current-player-info {
   background: linear-gradient(180deg, var(--bg3), var(--bg2));
   border-radius: 12px;
   padding: 16px;
-  overflow-y: auto;
+  overflow-y: visible;
   border: 2px solid var(--wood);
   box-shadow: var(--card-shadow);
+}
+
+.panel-players h3,
+.panel-center h3,
+.panel-logs h3,
+.panel-cards h3 {
+  color: var(--text2);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 8px;
+}
+
+#center-market {
+  max-height: none;
+  overflow-y: visible;
+  padding-right: 4px;
 }
 
 .panel-center {
@@ -343,22 +361,6 @@ header {
   border: 1px solid rgba(255, 215, 0, 0.15);
   border-radius: 8px;
   pointer-events: none;
-}
-
-.panel-players h3,
-.panel-center h3,
-.panel-logs h3 {
-  color: var(--text2);
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  margin-bottom: 8px;
-}
-
-#center-market {
-  max-height: 55%;
-  overflow-y: auto;
-  padding-right: 4px;
 }
 
 .market-grid {
@@ -707,7 +709,6 @@ header {
 
 .market-card.card-deactivated,
 .hand-mini-card.card-deactivated {
-  transform: rotate(90deg) scale(0.85) !important;
   opacity: 0.4;
   filter: grayscale(0.8);
   pointer-events: none;
@@ -1131,11 +1132,40 @@ header {
   font-family: monospace;
 }
 
+/* Fatal error overlay */
+.fatal-error {
+  max-width: 600px;
+  margin: 40px auto;
+  padding: 24px;
+  background: #2d1b1b;
+  border: 2px solid var(--red);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+}
+
+.fatal-error h1 {
+  color: var(--red);
+  margin: 0 0 12px;
+  font-size: 1.3rem;
+}
+
+.fatal-error pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  margin: 0 0 8px;
+  color: var(--text);
+}
+
+.fatal-error-stack {
+  color: var(--text2);
+  opacity: 0.8;
+}
+
 /* Responsive */
 @media (max-width: 900px) {
   .game-layout {
-    grid-template-columns: 1fr;
-    height: auto;
-    overflow: auto;
+    padding: 12px;
   }
 }

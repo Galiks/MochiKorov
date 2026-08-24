@@ -59,7 +59,6 @@ export default function MyCards({ cards, landmarks }) {
                         >
                           <div className="hmc-icon">{ICONS[c.icon] || '?'}</div>
                           <div className="hmc-name">{c.name}</div>
-                          <div className="hmc-count">×{g.count}</div>
                         </div>
                       )
                     })}

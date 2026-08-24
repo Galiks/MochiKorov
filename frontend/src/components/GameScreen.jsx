@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api'
+import { safeGet, safeRemove } from '../storage'
 import DicePanel from './DicePanel'
 import MarketPanel from './MarketPanel'
 import PlayerList from './PlayerList'
@@ -87,8 +88,24 @@ export default function GameScreen({ sessionId, onBack }) {
     return () => clearInterval(interval)
   }, [gameStarted, refreshGame])
 
+  // NOTE: declared before connectWs because connectWs depends on it
+  // (referencing a const declared later throws a TDZ ReferenceError).
+  const handleSessionEnded = useCallback((reason) => {
+    if (sessionEndedRef.current) return
+    sessionEndedRef.current = true
+    safeRemove(`mochi_token_${sessionId}`)
+    if (wsRef.current) {
+      wsRef.current.onclose = null
+      wsRef.current.close()
+    }
+    if (wsRetryTimerRef.current) clearTimeout(wsRetryTimerRef.current)
+    setNotice(reason === 'session_not_found' ? 'Комната больше не существует' : 'Хост закрыл комнату')
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = setTimeout(() => onBack(), 1500)
+  }, [sessionId, onBack])
+
   const connectWs = useCallback(() => {
-    const token = localStorage.getItem(`mochi_token_${sessionId}`)
+    const token = safeGet(`mochi_token_${sessionId}`)
     if (!token) return
 
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
@@ -165,20 +182,6 @@ export default function GameScreen({ sessionId, onBack }) {
       body: JSON.stringify(gameStateRef.current),
     }).catch(() => {})
     onBack()
-  }, [sessionId, onBack])
-
-  const handleSessionEnded = useCallback((reason) => {
-    if (sessionEndedRef.current) return
-    sessionEndedRef.current = true
-    localStorage.removeItem(`mochi_token_${sessionId}`)
-    if (wsRef.current) {
-      wsRef.current.onclose = null
-      wsRef.current.close()
-    }
-    if (wsRetryTimerRef.current) clearTimeout(wsRetryTimerRef.current)
-    setNotice(reason === 'session_not_found' ? 'Комната больше не существует' : 'Хост закрыл комнату')
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
-    noticeTimerRef.current = setTimeout(() => onBack(), 1500)
   }, [sessionId, onBack])
 
   const handleCloseRoom = useCallback(async () => {

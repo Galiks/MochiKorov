@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '../api'
+import { safeGet, safeSet } from '../storage'
 import ShareSession from './ShareSession'
 import { useHost } from './HostContext'
 
@@ -12,7 +13,7 @@ export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded }) 
   const [showShare, setShowShare] = useState(false)
   const { isHost } = useHost()
 
-  const token = localStorage.getItem(`mochi_token_${sessionId}`)
+  const token = safeGet(`mochi_token_${sessionId}`)
   const hasJoined = !!token
 
   const loadLobby = useCallback(async () => {
@@ -42,7 +43,7 @@ export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded }) 
         method: 'POST',
         body: JSON.stringify({ name }),
       })
-      localStorage.setItem(`mochi_token_${sessionId}`, data.token)
+      safeSet(`mochi_token_${sessionId}`, data.token)
       setJoinName('')
       await loadLobby()
     } catch (e) {
@@ -199,13 +200,15 @@ export default function LobbyScreen({ sessionId, onGameStart, onSessionEnded }) 
         {error && <div className="error-banner">{error}</div>}
 
         <div className="lobby-actions">
-          <button
-            className="btn-primary"
-            onClick={handleStart}
-            disabled={starting}
-          >
-            {starting ? '🎲 Запуск...' : '🎮 Начать игру'}
-          </button>
+          {isCreator && (
+            <button
+              className="btn-primary"
+              onClick={handleStart}
+              disabled={starting}
+            >
+              {starting ? '🎲 Запуск...' : '🎮 Начать игру'}
+            </button>
+          )}
           <button className="btn-secondary" onClick={() => setShowShare(true)}>
             📤 Поделиться
           </button>
