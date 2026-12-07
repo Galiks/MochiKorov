@@ -76,8 +76,8 @@ func TestNewGamePlayersStartWithWheatAndBakery(t *testing.T) {
 func TestNewGamePlayersStartWithNoLandmarks(t *testing.T) {
 	g := newTestGame()
 	for _, p := range g.Players {
-		if len(p.Landmarks) != 0 {
-			t.Fatalf("player %s should start with 0 landmarks, got %d", p.Name, len(p.Landmarks))
+		if len(p.Landmarks) != 1 || !p.HasCityHall() {
+			t.Fatalf("player %s should start with City Hall, got %v", p.Name, p.Landmarks)
 		}
 	}
 }
@@ -410,6 +410,27 @@ func TestActivationOrderRedFirst(t *testing.T) {
 	}
 }
 
+func TestActivationOrderPreventsRedIncomeFromTakingBlueIncome(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	human := g.Players[0]
+	bot := g.Players[1]
+	human.Money = 0
+	bot.Money = 0
+	bot.Cards = append(bot.Cards, Card{ID: "cafe", Name: "Кафе", Color: ColorRed, Numbers: []int{3}, Price: 2, EffectType: EffectFromActive, EffectValue: 1})
+	human.Cards = append(human.Cards, Card{ID: "wheat_field", Name: "Пшеничное поле", Color: ColorBlue, Numbers: []int{3}, Price: 1, EffectType: EffectFromBank, EffectValue: 1})
+	setDice(g, 3)
+	g.Phase = PhaseIncome
+
+	_ = g.ActivateCards()
+
+	if human.Money != 1 {
+		t.Fatalf("blue income should be paid after red activation, got human money %d", human.Money)
+	}
+	if bot.Money != 0 {
+		t.Fatalf("red activation should not take money the player did not have before income, got bot money %d", bot.Money)
+	}
+}
+
 func TestBuyCardFromMarket(t *testing.T) {
 	g := newTestGame()
 	player := g.Current()
@@ -449,18 +470,76 @@ func TestBuyCardFromMarket(t *testing.T) {
 
 func TestBuyCardNotEnoughMoney(t *testing.T) {
 	g := newTestGame()
-	player := g.Current()
-	player.Money = 0
+	g.Players[1].Money = 0
+	g.Phase = PhaseBuy
+	g.EndTurn()
 	g.Phase = PhaseBuy
 
 	for i, m := range g.Market {
 		if m.Card.ID == "ranch" && m.Count > 0 {
 			err := g.BuyCardFromMarket(i)
-			if err == nil {
-				t.Fatal("expected error for insufficient funds")
+			if err != nil {
+				t.Fatalf("City Hall should provide the final coin before buying: %v", err)
 			}
 			return
 		}
+	}
+}
+
+func TestCityHallBonusOnlyOncePerTurn(t *testing.T) {
+	g := newTestGame()
+	g.Current().Money = 0
+	g.applyCityHallStartBonusLocked()
+	g.Phase = PhaseBuy
+	idx := -1
+	for i, m := range g.Market {
+		if m.Card.ID == "mine" {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatal("mine not found")
+	}
+	if err := g.BuyCardFromMarket(idx); err == nil {
+		t.Fatal("first purchase should remain unaffordable after City Hall coin")
+	}
+	if g.Current().Money != 1 {
+		t.Fatalf("City Hall should grant exactly one coin, got %d", g.Current().Money)
+	}
+	if err := g.BuyCardFromMarket(idx); err == nil {
+		t.Fatal("second failed purchase should not grant another City Hall coin")
+	}
+	if g.Current().Money != 1 {
+		t.Fatalf("City Hall paid more than once in one turn: %d", g.Current().Money)
+	}
+}
+
+func TestCityHallUsesMoneyAtTurnStart(t *testing.T) {
+	g := newTestGame()
+	g.Phase = PhaseBuy
+	g.Current().Money = 3
+	g.Current().Money = 0
+
+	idx := g.marketIdx("ranch")
+	if idx < 0 {
+		t.Fatal("ranch not found")
+	}
+	if err := g.BuyCardFromMarket(idx); err == nil {
+		t.Fatal("purchase should remain unaffordable when the player became empty after turn start")
+	}
+	if g.Current().Money != 0 {
+		t.Fatalf("City Hall should not grant a coin outside the start-of-turn condition, got %d", g.Current().Money)
+	}
+}
+
+func TestCityHallBonusAppliedAtStartOfExtraTurn(t *testing.T) {
+	g := newTestGame()
+	g.Current().Money = 0
+	g.ExtraTurn = true
+	g.EndTurn()
+	if g.Current().Money != 1 {
+		t.Fatalf("City Hall should pay at the start of an extra turn, got %d", g.Current().Money)
 	}
 }
 
@@ -1116,5 +1195,220 @@ func TestAIChooseDiceCountPrefersOneForLowNumbers(t *testing.T) {
 	)
 	if count := aiChooseDiceCount(p); count != 1 {
 		t.Fatalf("expected 1 die for low-number cards, got %d", count)
+	}
+}
+
+func TestHarborSetupAndVictoryTarget(t *testing.T) {
+	g := newTestGame()
+	if WinTarget != 6 {
+		t.Fatalf("Harbor victory target should be six, got %d", WinTarget)
+	}
+	if !g.Current().HasCityHall() || g.Current().CountLandmarks() != 0 {
+		t.Fatalf("City Hall should start constructed but not count toward the six landmarks")
+	}
+	if _, ok := GetLandmark("airport"); !ok {
+		t.Fatal("Harbor setup should include Airport")
+	}
+	for _, id := range []string{"flower_orchard", "mackerel_boat", "tuna_boat", "flower_shop", "food_warehouse", "sushi_bar", "pizza_joint", "hamburger_stand", "publisher", "tax_office"} {
+		if _, ok := GetEstablishment(id); !ok {
+			t.Fatalf("missing Harbor establishment %s", id)
+		}
+	}
+}
+
+func TestHarborOptionalBoost(t *testing.T) {
+	g := newTestGame()
+	g.Current().Landmarks = append(g.Current().Landmarks, Card{ID: "harbor_lm", Name: string(LandmarkHarbor), Price: 2, Type: TypeLandmark})
+	g.Current().Landmarks = append(g.Current().Landmarks, Card{ID: "train_station", Name: string(LandmarkTrainStation), Price: 4, Type: TypeLandmark})
+	for attempts := 0; attempts < 100; attempts++ {
+		result, err := g.RollWithHarbor(2, true)
+		if err != nil {
+			t.Fatalf("Harbor roll failed: %v", err)
+		}
+		if result.Sum >= 10 {
+			if g.HarborBoosted {
+				t.Fatal("Harbor must remain unselected until income resolution")
+			}
+			rawSum := result.Sum
+			g.ActivateCardsWithChoices(ActivationChoices{UseHarbor: true})
+			if !g.HarborBoosted || g.DiceResult.Sum != rawSum {
+				t.Fatalf("Harbor selection should be recorded without changing raw dice, got %+v", g.DiceResult)
+			}
+			return
+		}
+	}
+	t.Fatal("did not observe a qualifying two-die Harbor roll")
+}
+
+func TestTunaBoatPaysTwoDiceSumAndNotOneDie(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Landmarks = append(player.Landmarks, Card{ID: "harbor_lm", Name: string(LandmarkHarbor), Type: TypeLandmark})
+	player.Cards = append(player.Cards, Card{ID: "tuna_boat", Name: "Лодка для ловли тунца", Color: ColorBlue, Numbers: []int{12, 13, 14}, EffectType: EffectHarborBank, EffectValue: 1})
+
+	setDice(g, 6, 6)
+	g.Phase = PhaseIncome
+	g.activateCardsWithChoicesUsingRoll(ActivationChoices{}, func(count int) (DiceResult, error) {
+		if count != 2 {
+			t.Fatalf("Tuna Boat should roll two separate dice, got count %d", count)
+		}
+		return DiceResult{Numbers: []int{2, 4}, Sum: 6}, nil
+	})
+	if player.Money != 6 {
+		t.Fatalf("Tuna Boat should pay its separate roll total, got %d", player.Money)
+	}
+
+	g.Phase = PhaseIncome
+	setDice(g, 6)
+	before := player.Money
+	g.ActivateCards()
+	if player.Money != before {
+		t.Fatalf("Tuna Boat should not pay for a one-die result, got %d -> %d", before, player.Money)
+	}
+}
+
+func TestTunaBoatUsesHarborBoostAndOneSharedSpecialRoll(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	first, second := g.Players[0], g.Players[1]
+	for _, player := range []*Player{first, second} {
+		player.Landmarks = append(player.Landmarks, Card{ID: "harbor_lm", Name: string(LandmarkHarbor), Type: TypeLandmark})
+		player.Cards = append(player.Cards, Card{ID: "mackerel_boat", Name: "Mackerel Boat", Color: ColorBlue, Numbers: []int{8}, EffectType: EffectHarborBank, EffectValue: 3})
+	}
+	first.Cards = append(first.Cards,
+		Card{ID: "tuna_boat", Name: "Tuna Boat", Color: ColorBlue, Numbers: []int{12, 13, 14}, EffectType: EffectHarborBank, EffectValue: 1},
+		Card{ID: "tuna_boat", Name: "Tuna Boat", Color: ColorBlue, Numbers: []int{12, 13, 14}, EffectType: EffectHarborBank, EffectValue: 1},
+	)
+	second.Cards = append(second.Cards, Card{ID: "tuna_boat", Name: "Tuna Boat", Color: ColorBlue, Numbers: []int{12, 13, 14}, EffectType: EffectHarborBank, EffectValue: 1})
+	setDice(g, 5, 5) // raw 10 becomes an activation sum of 12 with Harbor.
+	g.Phase = PhaseIncome
+	calls := 0
+	g.activateCardsWithChoicesUsingRoll(ActivationChoices{UseHarbor: true}, func(count int) (DiceResult, error) {
+		calls++
+		if count != 2 {
+			t.Fatalf("special Tuna Boat roll requested %d dice", count)
+		}
+		return DiceResult{Numbers: []int{3, 5}, Sum: 8}, nil
+	})
+	if calls != 1 {
+		t.Fatalf("expected one shared special roll, got %d", calls)
+	}
+	if first.Money != 16 || second.Money != 8 {
+		t.Fatalf("each Tuna Boat should pay the shared roll total: first=%d second=%d", first.Money, second.Money)
+	}
+	if g.DiceResult.Sum != 10 || !g.HarborBoosted {
+		t.Fatalf("special roll should not replace main roll: dice=%+v HarborBoosted=%v", g.DiceResult, g.HarborBoosted)
+	}
+}
+
+func TestTunaBoatDoesNotTriggerFromHarborSpecialRoll(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Landmarks = append(player.Landmarks, Card{ID: "harbor_lm", Name: string(LandmarkHarbor), Type: TypeLandmark})
+	player.Cards = append(player.Cards,
+		Card{ID: "tuna_boat", Name: "Tuna Boat", Color: ColorBlue, Numbers: []int{12, 13, 14}, EffectType: EffectHarborBank, EffectValue: 1},
+		Card{ID: "mackerel_boat", Name: "Mackerel Boat", Color: ColorBlue, Numbers: []int{8}, EffectType: EffectHarborBank, EffectValue: 3},
+	)
+	setDice(g, 6, 6)
+	g.Phase = PhaseIncome
+	calls := 0
+	g.activateCardsWithChoicesUsingRoll(ActivationChoices{}, func(int) (DiceResult, error) {
+		calls++
+		return DiceResult{Numbers: []int{4, 4}, Sum: 8}, nil
+	})
+	if calls != 1 {
+		t.Fatalf("expected one special roll, got %d", calls)
+	}
+	if player.Money != 8 {
+		t.Fatalf("special roll must not activate Mackerel Boat; expected Tuna Boat's 8 only, got %d", player.Money)
+	}
+}
+
+func TestRerollDoesNotActivateIncome(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Landmarks = append(player.Landmarks, Card{ID: "radio_tower", Name: string(LandmarkRadioTower), Type: TypeLandmark})
+	player.Cards = append(player.Cards, Card{ID: "wheat_field", Name: "Пшеничное поле", Color: ColorBlue, Numbers: []int{1}, EffectType: EffectFromBank, EffectValue: 1})
+	setDice(g, 1)
+	g.Phase = PhaseIncome
+	before := player.Money
+	if _, err := g.Reroll(); err != nil {
+		t.Fatalf("reroll failed: %v", err)
+	}
+	if player.Money != before || g.Phase != PhaseIncome {
+		t.Fatalf("reroll should not resolve income: money %d -> %d, phase %v", before, player.Money, g.Phase)
+	}
+}
+
+func TestRerollSelectedDicePreservesUnselectedDie(t *testing.T) {
+	g := newTestGame()
+	g.Current().Landmarks = append(g.Current().Landmarks, Card{ID: "radio_tower", Name: string(LandmarkRadioTower), Price: 22, Type: TypeLandmark})
+	setDice(g, 1, 1)
+	g.Phase = PhaseIncome
+	result, err := g.Reroll([]int{0})
+	if err != nil {
+		t.Fatalf("selected reroll failed: %v", err)
+	}
+	if result.Numbers[1] != 1 {
+		t.Fatalf("unselected die changed: %v", result.Numbers)
+	}
+}
+
+func TestFlowerShopCountsEveryFlowerIcon(t *testing.T) {
+	g := NewGame([]PlayerDef{{Name: "A", IsHuman: true}})
+	flowerOrchard, _ := GetEstablishment("flower_orchard")
+	flowerShop, _ := GetEstablishment("flower_shop")
+	g.Current().Cards = append(g.Current().Cards, flowerOrchard, flowerShop)
+	g.DiceResult = DiceResult{Numbers: []int{6}, Sum: 6}
+	g.Phase = PhaseIncome
+
+	g.ActivateCards()
+
+	if got := g.Current().Money; got != 5 {
+		t.Fatalf("Flower Shop should pay 2 for the two owned Flower-icon establishments, got money %d", got)
+	}
+}
+
+func TestLegacySaveAddsCityHallWithoutChangingVersion(t *testing.T) {
+	sd := &SaveData{
+		Version: 0,
+		Players: []SavePlayer{{ID: 0, Name: "A", Money: 3}},
+	}
+
+	restored := GameFromSaveData(sd)
+	if !restored.Players[0].HasCityHall() {
+		t.Fatal("legacy save missing City Hall should receive the starting City Hall")
+	}
+	if got := restored.ToSaveData().Version; got != SaveVersion {
+		t.Fatalf("save version changed during migration: got %d, want %d", got, SaveVersion)
+	}
+}
+
+func TestAirportPaysWhenNothingWasBuilt(t *testing.T) {
+	g := newTestGame()
+	g.Current().Landmarks = append(g.Current().Landmarks, Card{ID: "airport", Name: string(LandmarkAirport), Price: 30, Type: TypeLandmark})
+	g.Current().Money = 0
+	g.Phase = PhaseBuy
+	g.EndTurn()
+	if g.Players[0].Money != 10 {
+		t.Fatalf("Airport should pay 10 when nothing is built, got %d", g.Players[0].Money)
+	}
+}
+
+func TestAirportDoesNotPayAfterBuilding(t *testing.T) {
+	g := newTestGame()
+	g.Current().Landmarks = append(g.Current().Landmarks, Card{ID: "airport", Name: string(LandmarkAirport), Price: 30, Type: TypeLandmark})
+	g.Current().Money = 10
+	g.Phase = PhaseBuy
+	idx := g.marketIdx("ranch")
+	if idx < 0 {
+		t.Fatal("ranch not found")
+	}
+	if err := g.BuyCardFromMarket(idx); err != nil {
+		t.Fatalf("purchase failed: %v", err)
+	}
+	money := g.Current().Money
+	g.EndTurn()
+	if g.Players[0].Money != money {
+		t.Fatalf("Airport paid after a build: %d -> %d", money, g.Players[0].Money)
 	}
 }

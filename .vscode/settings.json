@@ -5,6 +5,8 @@
         "**/*.rpyc": true,
         "**/*.rpa": true,
         "**/*.rpymc": true,
-        "**/cache/": true
-    }
+        "**/cache/": true,
+        "game/cache/": true
+    },
+    "python.terminal.useEnvFile": true
 }

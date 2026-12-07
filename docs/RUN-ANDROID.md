@@ -4,7 +4,7 @@
 
 ## Требования (для сборки APK)
 
-- Go 1.22+, Node.js 18+.
+- Go 1.25+, Node.js 18+.
 - **JDK 17+** — проверить: `java -version`.
 - **Android SDK** (API 34) — через Android Studio (SDK Manager → SDK Platforms) или `sdkmanager`.
 - **Android NDK r26+** — переменная `ANDROID_NDK_HOME` (SDK Tools → NDK).

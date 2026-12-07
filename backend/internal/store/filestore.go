@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,11 +35,45 @@ func (s *FileStore) Close() error {
 }
 
 func (s *FileStore) sessionPath(id string) string {
-	return filepath.Join(s.dataDir, "sessions", id+".json")
+	return containedDataPath(s.dataDir, "sessions", id)
 }
 
 func (s *FileStore) cardSetPath(id string) string {
-	return filepath.Join(s.dataDir, "card_sets", id+".json")
+	return containedDataPath(s.dataDir, "card_sets", id)
+}
+
+// validID accepts the opaque identifiers used by the API while excluding both
+// platform path separators and other path syntax before IDs reach the store.
+func validID(id string) bool {
+	if id == "" || len(id) > 128 || id == "." || id == ".." {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidID reports whether an opaque API/store identifier is safe to use.
+func ValidID(id string) bool { return validID(id) }
+
+func containedDataPath(root, dir, id string) string {
+	base := filepath.Join(root, dir)
+	target := filepath.Join(base, id+".json")
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return ""
+	}
+	return target
+}
+
+func checkID(kind, id string) error {
+	if !validID(id) {
+		return fmt.Errorf("invalid %s id", kind)
+	}
+	return nil
 }
 
 func (s *FileStore) ensureDirs() error {
@@ -87,6 +122,9 @@ func (s *FileStore) loadAll() {
 }
 
 func (s *FileStore) saveSession(sess *Session) error {
+	if err := checkID("session", sess.ID); err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(sess, "", "  ")
 	if err != nil {
 		return err
@@ -95,6 +133,9 @@ func (s *FileStore) saveSession(sess *Session) error {
 }
 
 func (s *FileStore) saveCardSet(cs *CardSet) error {
+	if err := checkID("card_set", cs.ID); err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(cs, "", "  ")
 	if err != nil {
 		return err
@@ -107,7 +148,9 @@ func (s *FileStore) ListSessions() ([]Session, error) {
 	defer s.mu.RUnlock()
 	result := make([]Session, 0, len(s.sessions))
 	for _, sess := range s.sessions {
-		result = append(result, *sess)
+		copy := *sess
+		copy.LobbyPlayers = append([]LobbyPlayer(nil), sess.LobbyPlayers...)
+		result = append(result, copy)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].UpdatedAt.After(result[j].UpdatedAt)
@@ -116,6 +159,9 @@ func (s *FileStore) ListSessions() ([]Session, error) {
 }
 
 func (s *FileStore) CreateSession(id, name string, maxPlayers int, creatorToken string) (*Session, error) {
+	if err := checkID("session", id); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -146,16 +192,24 @@ func (s *FileStore) CreateSession(id, name string, maxPlayers int, creatorToken 
 }
 
 func (s *FileStore) GetSession(id string) (*Session, error) {
+	if err := checkID("session", id); err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	sess, exists := s.sessions[id]
 	if !exists {
 		return nil, fmt.Errorf("session not found: %s", id)
 	}
-	return sess, nil
+	copy := *sess
+	copy.LobbyPlayers = append([]LobbyPlayer(nil), sess.LobbyPlayers...)
+	return &copy, nil
 }
 
 func (s *FileStore) DeleteSession(id string) error {
+	if err := checkID("session", id); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -169,6 +223,9 @@ func (s *FileStore) DeleteSession(id string) error {
 }
 
 func (s *FileStore) SaveGameData(id string, data *game.SaveData) error {
+	if err := checkID("session", id); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -183,6 +240,9 @@ func (s *FileStore) SaveGameData(id string, data *game.SaveData) error {
 }
 
 func (s *FileStore) LoadGameData(id string) (*game.SaveData, error) {
+	if err := checkID("session", id); err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -194,6 +254,9 @@ func (s *FileStore) LoadGameData(id string) (*game.SaveData, error) {
 }
 
 func (s *FileStore) SetSessionCompleted(id string) error {
+	if err := checkID("session", id); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -208,6 +271,9 @@ func (s *FileStore) SetSessionCompleted(id string) error {
 }
 
 func (s *FileStore) SaveLobbyPlayers(id string, players []LobbyPlayer) error {
+	if err := checkID("session", id); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -235,6 +301,9 @@ func (s *FileStore) ListCardSets() ([]CardSet, error) {
 }
 
 func (s *FileStore) CreateCardSet(id, name string) (*CardSet, error) {
+	if err := checkID("card_set", id); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -261,6 +330,9 @@ func (s *FileStore) CreateCardSet(id, name string) (*CardSet, error) {
 }
 
 func (s *FileStore) GetCardSet(id string) (*CardSet, error) {
+	if err := checkID("card_set", id); err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cs, exists := s.cardSets[id]
@@ -271,6 +343,9 @@ func (s *FileStore) GetCardSet(id string) (*CardSet, error) {
 }
 
 func (s *FileStore) DeleteCardSet(id string) error {
+	if err := checkID("card_set", id); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -284,6 +359,9 @@ func (s *FileStore) DeleteCardSet(id string) error {
 }
 
 func (s *FileStore) SaveCardSetCards(id string, cards []game.Card) error {
+	if err := checkID("card_set", id); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -298,6 +376,9 @@ func (s *FileStore) SaveCardSetCards(id string, cards []game.Card) error {
 }
 
 func (s *FileStore) LoadCardSetCards(id string) ([]game.Card, error) {
+	if err := checkID("card_set", id); err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -312,27 +393,48 @@ func (s *FileStore) SeedDefaults() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, exists := s.cardSets["base"]; exists {
-		return nil
-	}
-
 	if err := s.ensureDirs(); err != nil {
 		return err
 	}
 
 	now := time.Now()
-	cards := game.DefaultEstablishments()
-	cards = append(cards, game.DefaultLandmarks()...)
-	cs := &CardSet{
-		ID:        "base",
-		Name:      "Базовый набор",
-		CreatedAt: now,
-		UpdatedAt: now,
-		Cards:     cards,
+	cs, exists := s.cardSets["base"]
+	if !exists {
+		cs = &CardSet{
+			ID:        "base",
+			Name:      "Базовый набор",
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
 	}
+	merged, added := mergeDefaultCards(cs.Cards)
+	if !added && exists {
+		return nil
+	}
+	cs.Cards = merged
+	cs.UpdatedAt = now
 	if err := s.saveCardSet(cs); err != nil {
 		return err
 	}
 	s.cardSets["base"] = cs
 	return nil
+}
+
+func mergeDefaultCards(existing []game.Card) ([]game.Card, bool) {
+	merged := append([]game.Card(nil), existing...)
+	seen := make(map[string]struct{}, len(existing))
+	for _, card := range existing {
+		seen[card.ID] = struct{}{}
+	}
+	added := false
+	canonical := append(game.DefaultEstablishments(), game.DefaultLandmarks()...)
+	for _, card := range canonical {
+		if _, ok := seen[card.ID]; ok {
+			continue
+		}
+		merged = append(merged, card)
+		seen[card.ID] = struct{}{}
+		added = true
+	}
+	return merged, added
 }

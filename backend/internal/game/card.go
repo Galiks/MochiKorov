@@ -8,19 +8,27 @@ import (
 type CardIcon string
 
 const (
-	IconWheat   CardIcon = "Пшеница"
-	IconRanch   CardIcon = "Ранчо"
-	IconBakery  CardIcon = "Пекарня"
-	IconCafe    CardIcon = "Кафе"
-	IconShop    CardIcon = "Магазин"
-	IconForest  CardIcon = "Лес"
-	IconRest    CardIcon = "Ресторан"
-	IconFactory CardIcon = "Фабрика"
-	IconFruit   CardIcon = "Фрукты"
-	IconMine    CardIcon = "Шахта"
-	IconMajor   CardIcon = "Крупное предприятие"
-	IconApple   CardIcon = "Яблоня"
-	IconHarbor  CardIcon = "Бухта"
+	IconWheat     CardIcon = "Пшеница"
+	IconRanch     CardIcon = "Ранчо"
+	IconBakery    CardIcon = "Пекарня"
+	IconCafe      CardIcon = "Кафе"
+	IconShop      CardIcon = "Магазин"
+	IconForest    CardIcon = "Лес"
+	IconRest      CardIcon = "Ресторан"
+	IconFactory   CardIcon = "Фабрика"
+	IconFruit     CardIcon = "Фрукты"
+	IconMine      CardIcon = "Шахта"
+	IconMajor     CardIcon = "Крупное предприятие"
+	IconApple     CardIcon = "Яблоня"
+	IconHarbor    CardIcon = "Бухта"
+	IconFlower    CardIcon = "Цветы"
+	IconBoat      CardIcon = "Лодка"
+	IconSushi     CardIcon = "Суши"
+	IconPizza     CardIcon = "Пицца"
+	IconBurger    CardIcon = "Бургер"
+	IconWarehouse CardIcon = "Склад"
+	IconCityHall  CardIcon = "Ратуша"
+	IconAirport   CardIcon = "Аэропорт"
 )
 
 type CardColor string
@@ -40,6 +48,8 @@ const (
 	LandmarkAmusementPark LandmarkName = "ПАРК РАЗВЛЕЧЕНИЙ"
 	LandmarkRadioTower    LandmarkName = "РАДИОВЕЩАТЕЛЬНАЯ БАШНЯ"
 	LandmarkHarbor        LandmarkName = "БУХТА"
+	LandmarkCityHall      LandmarkName = "РАТУША"
+	LandmarkAirport       LandmarkName = "АЭРОПОРТ"
 )
 
 type CardType string
@@ -61,6 +71,11 @@ const (
 	EffectPerGear      ActivationEffect = 6
 	EffectPerWheatIcon ActivationEffect = 7
 	EffectSwapCard     ActivationEffect = 9
+	EffectPerFlower    ActivationEffect = 10
+	EffectHarborBank   ActivationEffect = 11
+	EffectPerRed       ActivationEffect = 12
+	EffectTax          ActivationEffect = 13
+	EffectPerCupBread  ActivationEffect = 14
 )
 
 type Card struct {
@@ -124,9 +139,21 @@ func registerDefaultCards() {
 	RegisterEstablishment(Card{ID: "family_restaurant", Name: "Семейный ресторан", Icon: IconRest, Color: ColorRed, Numbers: []int{9, 10}, Price: 3, EffectType: EffectFromActive, EffectValue: 2, MallEligible: true, DefaultStock: 6})
 
 	// Purple — Major Establishments (unique, active only on your turn)
-	RegisterEstablishment(Card{ID: "stadium", Name: "Стадион", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 6, EffectType: EffectPerPlayer, EffectValue: 2, DefaultStock: 4})
-	RegisterEstablishment(Card{ID: "tv_station", Name: "Телестанция", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 7, EffectType: EffectStealOne, EffectValue: 5, DefaultStock: 4})
-	RegisterEstablishment(Card{ID: "business_center", Name: "Деловой центр", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 8, EffectType: EffectSwapCard, EffectValue: 0, DefaultStock: 4})
+	RegisterEstablishment(Card{ID: "stadium", Name: "Стадион", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 6, EffectType: EffectPerPlayer, EffectValue: 2, DefaultStock: 5})
+	RegisterEstablishment(Card{ID: "tv_station", Name: "Телестанция", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 7, EffectType: EffectStealOne, EffectValue: 5, DefaultStock: 5})
+	RegisterEstablishment(Card{ID: "business_center", Name: "Деловой центр", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 8, EffectType: EffectSwapCard, EffectValue: 0, DefaultStock: 5})
+	RegisterEstablishment(Card{ID: "publisher", Name: "Издательство", Icon: IconMajor, Color: ColorPurple, Numbers: []int{7}, Price: 5, EffectType: EffectPerCupBread, EffectValue: 1, DefaultStock: 5})
+	RegisterEstablishment(Card{ID: "tax_office", Name: "Налоговая служба", Icon: IconMajor, Color: ColorPurple, Numbers: []int{8, 9}, Price: 4, EffectType: EffectTax, EffectValue: 0, DefaultStock: 5})
+
+	// Harbor establishments.
+	RegisterEstablishment(Card{ID: "flower_orchard", Name: "Цветочный сад", Icon: IconFlower, Color: ColorBlue, Numbers: []int{4}, Price: 2, EffectType: EffectFromBank, EffectValue: 1, DefaultStock: 6})
+	RegisterEstablishment(Card{ID: "mackerel_boat", Name: "Скумбриевая лодка", Icon: IconBoat, Color: ColorBlue, Numbers: []int{8}, Price: 2, EffectType: EffectHarborBank, EffectValue: 3, DefaultStock: 6})
+	RegisterEstablishment(Card{ID: "tuna_boat", Name: "Лодка для ловли тунца", Icon: IconBoat, Color: ColorBlue, Numbers: []int{12, 13, 14}, Price: 5, EffectType: EffectHarborBank, EffectValue: 1, DefaultStock: 6})
+	RegisterEstablishment(Card{ID: "flower_shop", Name: "Цветочный магазин", Icon: IconFlower, Color: ColorGreen, Numbers: []int{6}, Price: 1, EffectType: EffectPerFlower, EffectValue: 1, DefaultStock: 6})
+	RegisterEstablishment(Card{ID: "food_warehouse", Name: "Продовольственный склад", Icon: IconWarehouse, Color: ColorGreen, Numbers: []int{12, 13}, Price: 2, EffectType: EffectPerRed, EffectValue: 2, DefaultStock: 6})
+	RegisterEstablishment(Card{ID: "sushi_bar", Name: "Суши-бар", Icon: IconSushi, Color: ColorRed, Numbers: []int{1}, Price: 4, EffectType: EffectFromActive, EffectValue: 3, DefaultStock: 6})
+	RegisterEstablishment(Card{ID: "pizza_joint", Name: "Пиццерия", Icon: IconPizza, Color: ColorRed, Numbers: []int{7}, Price: 1, EffectType: EffectFromActive, EffectValue: 1, DefaultStock: 6})
+	RegisterEstablishment(Card{ID: "hamburger_stand", Name: "Гамбургерная", Icon: IconBurger, Color: ColorRed, Numbers: []int{8}, Price: 1, EffectType: EffectFromActive, EffectValue: 1, DefaultStock: 6})
 
 	// ── Landmarks ──
 
@@ -138,6 +165,8 @@ func registerDefaultCards() {
 
 	// Harbor expansion landmark
 	RegisterLandmark(Card{ID: "harbor_lm", Name: string(LandmarkHarbor), Price: 2, Type: TypeLandmark})
+	RegisterLandmark(Card{ID: "airport", Name: string(LandmarkAirport), Price: 30, Type: TypeLandmark})
+	RegisterLandmark(Card{ID: "city_hall", Name: string(LandmarkCityHall), Price: 0, Type: TypeLandmark})
 }
 
 func DefaultEstablishments() []Card {
@@ -154,9 +183,19 @@ func DefaultEstablishments() []Card {
 		{ID: "mine", Name: "Шахта", Icon: IconMine, Color: ColorBlue, Numbers: []int{9}, Price: 6, EffectType: EffectFromBank, EffectValue: 5, DefaultStock: 6},
 		{ID: "apple_orchard", Name: "Яблоневый сад", Icon: IconApple, Color: ColorBlue, Numbers: []int{10}, Price: 3, EffectType: EffectFromBank, EffectValue: 3, DefaultStock: 6},
 		{ID: "family_restaurant", Name: "Семейный ресторан", Icon: IconRest, Color: ColorRed, Numbers: []int{9, 10}, Price: 3, EffectType: EffectFromActive, EffectValue: 2, MallEligible: true, DefaultStock: 6},
-		{ID: "stadium", Name: "Стадион", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 6, EffectType: EffectPerPlayer, EffectValue: 2, DefaultStock: 4},
-		{ID: "tv_station", Name: "Телестанция", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 7, EffectType: EffectStealOne, EffectValue: 5, DefaultStock: 4},
-		{ID: "business_center", Name: "Деловой центр", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 8, EffectType: EffectSwapCard, EffectValue: 0, DefaultStock: 4},
+		{ID: "stadium", Name: "Стадион", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 6, EffectType: EffectPerPlayer, EffectValue: 2, DefaultStock: 5},
+		{ID: "tv_station", Name: "Телестанция", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 7, EffectType: EffectStealOne, EffectValue: 5, DefaultStock: 5},
+		{ID: "business_center", Name: "Деловой центр", Icon: IconMajor, Color: ColorPurple, Numbers: []int{6}, Price: 8, EffectType: EffectSwapCard, EffectValue: 0, DefaultStock: 5},
+		{ID: "publisher", Name: "Издательство", Icon: IconMajor, Color: ColorPurple, Numbers: []int{7}, Price: 5, EffectType: EffectPerCupBread, EffectValue: 1, DefaultStock: 5},
+		{ID: "tax_office", Name: "Налоговая служба", Icon: IconMajor, Color: ColorPurple, Numbers: []int{8, 9}, Price: 4, EffectType: EffectTax, DefaultStock: 5},
+		{ID: "flower_orchard", Name: "Цветочный сад", Icon: IconFlower, Color: ColorBlue, Numbers: []int{4}, Price: 2, EffectType: EffectFromBank, EffectValue: 1, DefaultStock: 6},
+		{ID: "mackerel_boat", Name: "Скумбриевая лодка", Icon: IconBoat, Color: ColorBlue, Numbers: []int{8}, Price: 2, EffectType: EffectHarborBank, EffectValue: 3, DefaultStock: 6},
+		{ID: "tuna_boat", Name: "Лодка для ловли тунца", Icon: IconBoat, Color: ColorBlue, Numbers: []int{12, 13, 14}, Price: 5, EffectType: EffectHarborBank, EffectValue: 1, DefaultStock: 6},
+		{ID: "flower_shop", Name: "Цветочный магазин", Icon: IconFlower, Color: ColorGreen, Numbers: []int{6}, Price: 1, EffectType: EffectPerFlower, EffectValue: 1, DefaultStock: 6},
+		{ID: "food_warehouse", Name: "Продовольственный склад", Icon: IconWarehouse, Color: ColorGreen, Numbers: []int{12, 13}, Price: 2, EffectType: EffectPerRed, EffectValue: 2, DefaultStock: 6},
+		{ID: "sushi_bar", Name: "Суши-бар", Icon: IconSushi, Color: ColorRed, Numbers: []int{1}, Price: 4, EffectType: EffectFromActive, EffectValue: 3, DefaultStock: 6},
+		{ID: "pizza_joint", Name: "Пиццерия", Icon: IconPizza, Color: ColorRed, Numbers: []int{7}, Price: 1, EffectType: EffectFromActive, EffectValue: 1, DefaultStock: 6},
+		{ID: "hamburger_stand", Name: "Гамбургерная", Icon: IconBurger, Color: ColorRed, Numbers: []int{8}, Price: 1, EffectType: EffectFromActive, EffectValue: 1, DefaultStock: 6},
 	}
 }
 
@@ -167,6 +206,8 @@ func DefaultLandmarks() []Card {
 		{ID: "amusement_park", Name: string(LandmarkAmusementPark), Price: 16, Type: TypeLandmark},
 		{ID: "radio_tower", Name: string(LandmarkRadioTower), Price: 22, Type: TypeLandmark},
 		{ID: "harbor_lm", Name: string(LandmarkHarbor), Price: 2, Type: TypeLandmark},
+		{ID: "airport", Name: string(LandmarkAirport), Price: 30, Type: TypeLandmark},
+		{ID: "city_hall", Name: string(LandmarkCityHall), Price: 0, Type: TypeLandmark},
 	}
 }
 

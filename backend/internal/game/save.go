@@ -7,16 +7,21 @@ import (
 )
 
 type SaveData struct {
-	Version       int          `json:"version"`
-	Players       []SavePlayer `json:"players"`
-	CurrentPlayer int          `json:"current_player"`
-	Market        []SaveMarket `json:"market"`
-	Turn          int          `json:"turn"`
-	Phase         uint8        `json:"phase"`
-	DiceNumbers   []int        `json:"dice_numbers,omitempty"`
-	DiceSum       int          `json:"dice_sum,omitempty"`
-	DiceCount     int          `json:"dice_count,omitempty"`
-	ExtraTurn     bool         `json:"extra_turn"`
+	Version          int          `json:"version"`
+	Players          []SavePlayer `json:"players"`
+	CurrentPlayer    int          `json:"current_player"`
+	Market           []SaveMarket `json:"market"`
+	Turn             int          `json:"turn"`
+	Phase            uint8        `json:"phase"`
+	DiceNumbers      []int        `json:"dice_numbers,omitempty"`
+	DiceSum          int          `json:"dice_sum,omitempty"`
+	DiceCount        int          `json:"dice_count,omitempty"`
+	ExtraTurn        bool         `json:"extra_turn"`
+	HarborBoosted    bool         `json:"harbor_boosted"`
+	BuiltThisTurn    bool         `json:"built_this_turn"`
+	CityHallEligible bool         `json:"city_hall_eligible"`
+	CityHallUsed     bool         `json:"city_hall_used"`
+	WinnerID         *int         `json:"winner_id,omitempty"`
 }
 
 const SaveVersion = 1
@@ -38,14 +43,22 @@ type SaveMarket struct {
 
 func (g *Game) ToSaveData() *SaveData {
 	sd := &SaveData{
-		Version:       SaveVersion,
-		CurrentPlayer: g.CurrentPlayer,
-		Turn:          g.Turn,
-		Phase:         uint8(g.Phase),
-		DiceNumbers:   g.DiceResult.Numbers,
-		DiceSum:       g.DiceResult.Sum,
-		DiceCount:     g.DiceCount,
-		ExtraTurn:     g.ExtraTurn,
+		Version:          SaveVersion,
+		CurrentPlayer:    g.CurrentPlayer,
+		Turn:             g.Turn,
+		Phase:            uint8(g.Phase),
+		DiceNumbers:      g.DiceResult.Numbers,
+		DiceSum:          g.DiceResult.Sum,
+		DiceCount:        g.DiceCount,
+		ExtraTurn:        g.ExtraTurn,
+		HarborBoosted:    g.HarborBoosted,
+		BuiltThisTurn:    g.builtThisTurn,
+		CityHallEligible: g.cityHallEligible,
+		CityHallUsed:     g.cityHallUsed,
+	}
+	if g.winner != nil {
+		winnerID := g.winner.ID
+		sd.WinnerID = &winnerID
 	}
 	for _, p := range g.Players {
 		sd.Players = append(sd.Players, SavePlayer{
@@ -68,15 +81,24 @@ func (g *Game) ToSaveData() *SaveData {
 
 func GameFromSaveData(sd *SaveData) *Game {
 	// Version 0 (legacy) and current SaveVersion share the same structure.
-	// Future versions should migrate here before deserialization.
+	// A legacy roll-phase save was written after the turn-start boundary in the
+	// old format, so mark that boundary handled to prevent City Hall paying a
+	// second time when the save is resumed.
 	players := make([]*Player, len(sd.Players))
 	for i, sp := range sd.Players {
+		landmarks := sp.Landmarks
+		if !hasLandmark(landmarks, LandmarkCityHall) {
+			cityHall, ok := GetLandmark("city_hall")
+			if ok {
+				landmarks = append(append([]Card(nil), landmarks...), cityHall)
+			}
+		}
 		players[i] = &Player{
 			ID:        sp.ID,
 			Name:      sp.Name,
 			Money:     sp.Money,
 			Cards:     sp.Cards,
-			Landmarks: sp.Landmarks,
+			Landmarks: landmarks,
 			IsHuman:   sp.IsHuman,
 			Rerolled:  sp.Rerolled,
 		}
@@ -102,17 +124,40 @@ func GameFromSaveData(sd *SaveData) *Game {
 	if diceCount == 0 {
 		diceCount = 1
 	}
-
-	return &Game{
-		Players:       players,
-		CurrentPlayer: sd.CurrentPlayer,
-		Phase:         phase,
-		Market:        full,
-		Turn:          sd.Turn,
-		DiceResult:    DiceResult{Numbers: sd.DiceNumbers, Sum: sd.DiceSum},
-		DiceCount:     diceCount,
-		ExtraTurn:     sd.ExtraTurn,
+	cityHallEligible := sd.CityHallEligible
+	cityHallUsed := sd.CityHallUsed
+	if sd.Version < SaveVersion && phase == PhaseRoll {
+		cityHallEligible = true
+		cityHallUsed = true
 	}
+
+	g := &Game{
+		Players:          players,
+		CurrentPlayer:    sd.CurrentPlayer,
+		Phase:            phase,
+		Market:           full,
+		Turn:             sd.Turn,
+		DiceResult:       DiceResult{Numbers: sd.DiceNumbers, Sum: sd.DiceSum},
+		DiceCount:        diceCount,
+		ExtraTurn:        sd.ExtraTurn,
+		HarborBoosted:    sd.HarborBoosted,
+		builtThisTurn:    sd.BuiltThisTurn,
+		cityHallEligible: cityHallEligible,
+		cityHallUsed:     cityHallUsed,
+	}
+	if sd.WinnerID != nil && *sd.WinnerID >= 0 && *sd.WinnerID < len(players) {
+		g.winner = players[*sd.WinnerID]
+	}
+	return g
+}
+
+func hasLandmark(landmarks []Card, name LandmarkName) bool {
+	for _, landmark := range landmarks {
+		if landmark.ID == "city_hall" || landmark.Name == string(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Game) Save(path string) error {

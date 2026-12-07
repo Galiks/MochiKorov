@@ -67,6 +67,77 @@ func TestHandleStateNoGame(t *testing.T) {
 	}
 }
 
+func TestLobbyJoinDoesNotExposePlayerTokenList(t *testing.T) {
+	_, mux, _ := newTestHandler(t)
+	rec := doRequest(t, mux, "POST", "/api/sessions/test/lobby/join", "", map[string]string{"name": "Guest"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("join failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if bytes.Contains(rec.Body.Bytes(), []byte("creator-token")) {
+		t.Fatalf("response leaked existing token: %s", rec.Body.String())
+	}
+	var response struct {
+		Token   string `json:"token"`
+		Players []struct {
+			Name  string `json:"name"`
+			Token string `json:"token"`
+		} `json:"players"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Token == "" || len(response.Players) != 2 {
+		t.Fatalf("unexpected join response: %+v", response)
+	}
+	for _, player := range response.Players {
+		if player.Token != "" {
+			t.Fatalf("player token exposed: %+v", player)
+		}
+	}
+}
+
+func TestStartGameRequiresCreatorToken(t *testing.T) {
+	h, mux, _ := newTestHandler(t)
+	for _, tc := range []struct {
+		token string
+		want  int
+	}{{"", http.StatusUnauthorized}, {"invalid", http.StatusForbidden}} {
+		rec := doRequest(t, mux, "POST", "/api/game/test/start", tc.token, nil)
+		if rec.Code != tc.want {
+			t.Fatalf("start token %q: status %d, want %d", tc.token, rec.Code, tc.want)
+		}
+	}
+	if sess, err := h.store.GetSession("test"); err != nil || sess.GameData != nil {
+		t.Fatalf("unauthorized start created game: session=%+v err=%v", sess, err)
+	}
+
+	join := doRequest(t, mux, "POST", "/api/sessions/test/lobby/join", "", map[string]string{"name": "Guest"})
+	if join.Code != http.StatusOK {
+		t.Fatalf("join failed: %d %s", join.Code, join.Body.String())
+	}
+	var joined struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(join.Body.Bytes(), &joined); err != nil {
+		t.Fatal(err)
+	}
+	if joined.Token == "" {
+		t.Fatal("join response missing member token")
+	}
+	memberStart := doRequest(t, mux, "POST", "/api/game/test/start", joined.Token, nil)
+	if memberStart.Code != http.StatusForbidden {
+		t.Fatalf("member start status %d, want 403", memberStart.Code)
+	}
+	if sess, err := h.store.GetSession("test"); err != nil || sess.GameData != nil {
+		t.Fatalf("member start created game: session=%+v err=%v", sess, err)
+	}
+
+	creatorStart := doRequest(t, mux, "POST", "/api/game/test/start", "creator-token", nil)
+	if creatorStart.Code != http.StatusOK {
+		t.Fatalf("creator start status %d: %s", creatorStart.Code, creatorStart.Body.String())
+	}
+}
+
 func TestStartRollCollectBuyEndTurnFlow(t *testing.T) {
 	_, mux, _ := newTestHandler(t)
 

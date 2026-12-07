@@ -79,27 +79,34 @@ func (s *PostgresStore) migrate(ctx context.Context) error {
 func (s *PostgresStore) SeedDefaults() error {
 	ctx := context.Background()
 
-	var count int
-	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM card_sets`).Scan(&count)
+	var cardsJSON []byte
+	err := s.pool.QueryRow(ctx, `SELECT cards FROM card_sets WHERE id = 'base'`).Scan(&cardsJSON)
 	if err != nil {
-		return err
+		if err != pgx.ErrNoRows {
+			return err
+		}
+		now := time.Now()
+		_, err = s.pool.Exec(ctx,
+			`INSERT INTO card_sets (id, name, created_at, updated_at, cards) VALUES ($1, $2, $3, $4, $5)`,
+			"base", "Базовый набор", now, now, "[]",
+		)
+		if err != nil {
+			return fmt.Errorf("seed card_set: %w", err)
+		}
+		cardsJSON = []byte("[]")
 	}
-	if count > 0 {
+
+	var existing []game.Card
+	if len(cardsJSON) > 0 && string(cardsJSON) != "null" {
+		if err := json.Unmarshal(cardsJSON, &existing); err != nil {
+			return fmt.Errorf("unmarshal base cards: %w", err)
+		}
+	}
+	merged, added := mergeDefaultCards(existing)
+	if !added {
 		return nil
 	}
-
-	now := time.Now()
-	_, err = s.pool.Exec(ctx,
-		`INSERT INTO card_sets (id, name, created_at, updated_at, cards) VALUES ($1, $2, $3, $4, $5)`,
-		"base", "Базовый набор", now, now, "[]",
-	)
-	if err != nil {
-		return fmt.Errorf("seed card_set: %w", err)
-	}
-
-	cards := game.DefaultEstablishments()
-	cards = append(cards, game.DefaultLandmarks()...)
-	return s.SaveCardSetCards("base", cards)
+	return s.SaveCardSetCards("base", merged)
 }
 
 func scanSession(row pgx.Row) (*Session, error) {

@@ -1,13 +1,13 @@
 package game
 
 type Player struct {
-	ID         int
-	Name       string
-	Money      int
-	Cards      []Card
-	Landmarks  []Card
-	IsHuman    bool
-	Rerolled   bool
+	ID        int
+	Name      string
+	Money     int
+	Cards     []Card
+	Landmarks []Card
+	IsHuman   bool
+	Rerolled  bool
 }
 
 func NewPlayer(id int, name string, isHuman bool) *Player {
@@ -48,6 +48,10 @@ func (p *Player) HasHarbor() bool {
 	return p.HasLandmark(LandmarkHarbor)
 }
 
+func (p *Player) HasAirport() bool { return p.HasLandmark(LandmarkAirport) }
+
+func (p *Player) HasCityHall() bool { return p.HasLandmark(LandmarkCityHall) }
+
 func (p *Player) CanRollTwoDice() bool {
 	return p.HasTrainStation()
 }
@@ -59,7 +63,9 @@ func (p *Player) CanReroll() bool {
 func (p *Player) CountLandmarks() int {
 	count := 0
 	for _, lm := range p.Landmarks {
-		if lm.Price > 0 {
+		// City Hall is a pre-constructed starting landmark and is not one of
+		// the six landmarks that must be built to win Harbor.
+		if lm.Price > 0 && lm.ID != "city_hall" {
 			count++
 		}
 	}
@@ -82,6 +88,26 @@ func (p *Player) CountGearCards() int {
 
 func (p *Player) CountWheatIconCards() int {
 	return p.CountCardsByID("wheat_field") + p.CountCardsByID("apple_orchard")
+}
+
+func (p *Player) CountFlowerIconCards() int {
+	count := 0
+	for _, c := range p.Cards {
+		if c.Icon == IconFlower {
+			count++
+		}
+	}
+	return count
+}
+
+func (p *Player) CountRedCards() int {
+	count := 0
+	for _, c := range p.Cards {
+		if c.Color == ColorRed {
+			count++
+		}
+	}
+	return count
 }
 
 func (p *Player) CanAfford(price uint8) bool {

@@ -1,38 +1,40 @@
 package game
 
 type PlayerState struct {
-	ID               int    `json:"id"`
-	Name             string `json:"name"`
-	Money            int    `json:"money"`
-	Cards            []Card `json:"cards"`
-	Landmarks        []Card `json:"landmarks"`
-	IsCurrent        bool   `json:"is_current"`
-	IsHuman          bool   `json:"is_human"`
-	LandmarkCount    int    `json:"landmark_count"`
-	CanRollTwoDice   bool   `json:"can_roll_two_dice"`
-	CanReroll        bool   `json:"can_reroll"`
-	ShoppingMall     bool   `json:"shopping_mall"`
+	ID             int    `json:"id"`
+	Name           string `json:"name"`
+	Money          int    `json:"money"`
+	Cards          []Card `json:"cards"`
+	Landmarks      []Card `json:"landmarks"`
+	IsCurrent      bool   `json:"is_current"`
+	IsHuman        bool   `json:"is_human"`
+	LandmarkCount  int    `json:"landmark_count"`
+	CanRollTwoDice bool   `json:"can_roll_two_dice"`
+	CanReroll      bool   `json:"can_reroll"`
+	ShoppingMall   bool   `json:"shopping_mall"`
 }
 
 type GameStateResponse struct {
-	SessionID          string         `json:"session_id"`
-	Turn               int            `json:"turn"`
-	Phase              string         `json:"phase"`
-	CurrentPlayer      PlayerState    `json:"current_player"`
-	Players            []PlayerState  `json:"players"`
-	Market             []MarketCard   `json:"market"`
-	AvailableLandmarks []Card         `json:"available_landmarks"`
-	Dice               *DiceResult    `json:"dice,omitempty"`
-	Log                []string       `json:"log,omitempty"`
-	Winner             *PlayerState   `json:"winner,omitempty"`
-	CanRoll            bool           `json:"can_roll"`
-	CanReroll          bool           `json:"can_reroll"`
-	CanBuy             bool           `json:"can_buy"`
-	GameOver           bool           `json:"game_over"`
-	TotalLandmarks     int            `json:"total_landmarks"`
-	PlayersCount       int            `json:"players_count"`
-	YourID             int            `json:"your_id"`
-	ExtraTurn          bool           `json:"extra_turn"`
+	SessionID          string        `json:"session_id"`
+	Turn               int           `json:"turn"`
+	Phase              string        `json:"phase"`
+	CurrentPlayer      PlayerState   `json:"current_player"`
+	Players            []PlayerState `json:"players"`
+	Market             []MarketCard  `json:"market"`
+	AvailableLandmarks []Card        `json:"available_landmarks"`
+	Dice               *DiceResult   `json:"dice,omitempty"`
+	Log                []string      `json:"log,omitempty"`
+	Winner             *PlayerState  `json:"winner,omitempty"`
+	CanRoll            bool          `json:"can_roll"`
+	CanReroll          bool          `json:"can_reroll"`
+	CanBuy             bool          `json:"can_buy"`
+	GameOver           bool          `json:"game_over"`
+	TotalLandmarks     int           `json:"total_landmarks"`
+	PlayersCount       int           `json:"players_count"`
+	YourID             int           `json:"your_id"`
+	ExtraTurn          bool          `json:"extra_turn"`
+	CanUseHarbor       bool          `json:"can_use_harbor"`
+	HarborBoosted      bool          `json:"harbor_boosted"`
 }
 
 func toPlayerState(p *Player, currentID int) PlayerState {
@@ -85,8 +87,8 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 	}
 
 	isHuman := g.Current().IsHuman
-	canRoll := g.Phase == PhaseRoll && isHuman
-	canReroll := g.Phase == PhaseIncome && isHuman && g.Current().CanReroll() && !g.Current().Rerolled && g.DiceResult.Sum > 0
+	canRoll := g.Phase == PhaseRoll && isHuman && winner == nil
+	canReroll := g.Phase == PhaseIncome && isHuman && winner == nil && g.Current().CanReroll() && !g.Current().Rerolled && g.DiceResult.Sum > 0
 	canBuy := g.Phase == PhaseBuy && isHuman && winner == nil
 
 	dice := &g.DiceResult
@@ -113,5 +115,7 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 		PlayersCount:       len(g.Players),
 		YourID:             yourID,
 		ExtraTurn:          g.ExtraTurn,
+		CanUseHarbor:       g.Phase == PhaseIncome && isHuman && !g.HarborBoosted && g.Current().HasHarbor() && len(g.DiceResult.Numbers) == 2 && g.DiceResult.Sum >= 10 && winner == nil,
+		HarborBoosted:      g.HarborBoosted,
 	}
 }

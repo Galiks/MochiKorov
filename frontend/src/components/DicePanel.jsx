@@ -32,6 +32,7 @@ function DieFace({ value, selected, clickable, onClick }) {
 export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip }) {
   const [diceCount, setDiceCount] = useState(1)
   const [selectedDice, setSelectedDice] = useState([])
+  const [useHarbor, setUseHarbor] = useState(false)
 
   const toggleDie = (idx) => {
     setSelectedDice((prev) =>
@@ -46,6 +47,10 @@ export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip 
   const handleReroll = () => {
     onReroll(selectedDice)
     setSelectedDice([])
+  }
+
+  const handleContinue = () => {
+    onContinue(Boolean(state.can_use_harbor && useHarbor))
   }
 
   const p = state.current_player
@@ -89,16 +94,25 @@ export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip 
           {state.can_reroll && (
             <button className="btn-secondary" onClick={handleReroll}>🔄 Перебросить</button>
           )}
-          {state.phase === 'income' && !state.can_reroll && (
-            <button className="btn-primary" onClick={onContinue}>▶ Продолжить</button>
+          {state.phase === 'income' && (
+            <button className="btn-primary" onClick={handleContinue}>▶ Получить доход</button>
           )}
           {state.can_buy && (
             <button className="btn-secondary" onClick={onSkip}>⏭ Пропустить ход</button>
           )}
         </div>
 
-        {state.can_roll && (
+        {(state.can_roll || state.can_use_harbor) && (
           <div className="dice-switch">
+            {state.can_use_harbor && (
+              <button
+                className={`btn-dice${useHarbor ? ' active' : ''}`}
+                onClick={() => setUseHarbor(value => !value)}
+                title="При сумме 10 или больше можно добавить 2"
+              >
+                ⚓ +2
+              </button>
+            )}
             <button
               className={`btn-dice${diceCount === 1 ? ' active' : ''}`}
               onClick={() => setDiceCount(1)}

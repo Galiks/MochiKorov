@@ -10,6 +10,46 @@ import LobbyScreen from './LobbyScreen'
 const BASE_TITLE = 'МАЧИ КОРО'
 const MY_TURN_TITLE = '🎲 Твой ход! — МАЧИ КОРО'
 
+function promptIncomeChoices(state) {
+  const choices = {}
+  const activeCards = state?.current_player?.cards || []
+  if (activeCards.some(card => card.id === 'tv_station') && state?.dice?.sum === 6) {
+    const opponents = (state.players || []).filter(player => player.id !== state.your_id)
+    const selected = window.prompt(
+      `Телестанция: ID игрока для кражи (пусто — самый богатый):\n${opponents.map(player => `${player.id}: ${player.name} (${player.money})`).join('\n')}`,
+      ''
+    )
+    if (selected !== null && selected.trim() !== '') choices.tv_target_id = Number(selected)
+  }
+  if (activeCards.some(card => card.id === 'business_center') && state?.dice?.sum === 6) {
+    const opponents = (state.players || []).filter(player => player.id !== state.your_id)
+    const eligible = (cards) => (cards || []).filter(card => card.type !== 'landmark' && card.color !== 'Purple')
+    const target = window.prompt(
+      `Деловой центр: ID игрока для обмена (пусто — отказаться):\n${opponents.map(player => `${player.id}: ${player.name}`).join('\n')}`,
+      ''
+    )
+    if (target !== null && target.trim() !== '') {
+      const targetPlayer = opponents.find(player => player.id === Number(target))
+      const targetCards = eligible(targetPlayer?.cards)
+      const ownCards = eligible(activeCards)
+      const take = window.prompt(
+        `Карта игрока ${targetPlayer?.name || target} (ID: название):\n${targetCards.map(card => `${card.id}: ${card.name}`).join('\n')}`,
+        ''
+      )
+      const give = window.prompt(
+        `Ваша карта (ID: название):\n${ownCards.map(card => `${card.id}: ${card.name}`).join('\n')}`,
+        ''
+      )
+      if (take && give) {
+        choices.business_target_id = Number(target)
+        choices.business_take_card_id = take.trim()
+        choices.business_give_card_id = give.trim()
+      }
+    }
+  }
+  return choices
+}
+
 export default function GameScreen({ sessionId, onBack }) {
   const [gameState, setGameState] = useState(null)
   const [gameStarted, setGameStarted] = useState(false)
@@ -166,10 +206,6 @@ export default function GameScreen({ sessionId, onBack }) {
         body: JSON.stringify({ dice_count: diceCount }),
       })
       await updateState({ data })
-      if (!data.can_reroll) {
-        const cd = await api(`/api/game/${sessionId}/collect`, { method: 'POST' })
-        await updateState({ data: cd })
-      }
     } catch (e) {
       setError(e.message)
     } finally {
@@ -182,7 +218,9 @@ export default function GameScreen({ sessionId, onBack }) {
     try {
       const data = await api(`/api/game/${sessionId}/reroll`, {
         method: 'POST',
-        body: JSON.stringify({ indices: selectedDice.length > 0 ? selectedDice : null }),
+        body: JSON.stringify({
+          indices: selectedDice.length > 0 ? selectedDice : null,
+        }),
       })
       await updateState({ data })
     } catch (e) {
@@ -192,10 +230,16 @@ export default function GameScreen({ sessionId, onBack }) {
     }
   }, [sessionId, updateState])
 
-  const handleContinue = useCallback(async () => {
+  const handleContinue = useCallback(async (useHarbor = false) => {
     setLoading(true)
     try {
-      const data = await api(`/api/game/${sessionId}/collect`, { method: 'POST' })
+      const data = await api(`/api/game/${sessionId}/collect`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...promptIncomeChoices(gameStateRef.current),
+          use_harbor: useHarbor,
+        }),
+      })
       await updateState({ data })
     } catch (e) {
       setError(e.message)

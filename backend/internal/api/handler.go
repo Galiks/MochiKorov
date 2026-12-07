@@ -18,17 +18,17 @@ type handler struct {
 }
 
 type cardRequest struct {
-	ID           string                  `json:"id"`
-	Name         string                  `json:"name"`
-	Icon         game.CardIcon           `json:"icon"`
-	Color        game.CardColor          `json:"color"`
-	Numbers      []int                   `json:"numbers"`
-	Price        uint8                   `json:"price"`
-	EffectType   game.ActivationEffect   `json:"effect_type"`
-	EffectValue  int8                    `json:"effect_value"`
-	Type         game.CardType           `json:"type"`
-	MallEligible bool                    `json:"mall_eligible"`
-	DefaultStock uint8                   `json:"default_stock"`
+	ID           string                `json:"id"`
+	Name         string                `json:"name"`
+	Icon         game.CardIcon         `json:"icon"`
+	Color        game.CardColor        `json:"color"`
+	Numbers      []int                 `json:"numbers"`
+	Price        uint8                 `json:"price"`
+	EffectType   game.ActivationEffect `json:"effect_type"`
+	EffectValue  int8                  `json:"effect_value"`
+	Type         game.CardType         `json:"type"`
+	MallEligible bool                  `json:"mall_eligible"`
+	DefaultStock uint8                 `json:"default_stock"`
 }
 
 type cardResponse struct {
@@ -221,7 +221,16 @@ func (h *handler) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	if sessions == nil {
 		sessions = []store.Session{}
 	}
+	for i := range sessions {
+		redactLobbyTokens(&sessions[i])
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
+}
+
+func redactLobbyTokens(sess *store.Session) {
+	for i := range sess.LobbyPlayers {
+		sess.LobbyPlayers[i].Token = ""
+	}
 }
 
 func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +245,10 @@ func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ID == "" {
 		writeError(w, http.StatusBadRequest, "id is required")
+		return
+	}
+	if !store.ValidID(req.ID) {
+		writeError(w, http.StatusBadRequest, "invalid session id")
 		return
 	}
 	if req.Name == "" {
@@ -256,24 +269,41 @@ func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	publicSession := *sess
+	publicSession.LobbyPlayers = append([]store.LobbyPlayer(nil), sess.LobbyPlayers...)
+	redactLobbyTokens(&publicSession)
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
-		"session": sess,
+		"session": &publicSession,
 		"token":   creatorToken,
 	})
 }
 
 func (h *handler) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !store.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid session id")
+		return
+	}
 	sess, err := h.store.GetSession(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, sess)
+	publicSession := *sess
+	publicSession.LobbyPlayers = append([]store.LobbyPlayer(nil), sess.LobbyPlayers...)
+	redactLobbyTokens(&publicSession)
+	writeJSON(w, http.StatusOK, &publicSession)
 }
 
 func (h *handler) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !store.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid session id")
+		return
+	}
+	if _, ok := h.authorizeSession(w, r, id, true); !ok {
+		return
+	}
 	if err := h.store.DeleteSession(id); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -286,6 +316,13 @@ func (h *handler) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) handleSaveSessionGame(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !store.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid session id")
+		return
+	}
+	if _, ok := h.authorizeSession(w, r, id, true); !ok {
+		return
+	}
 
 	var sd game.SaveData
 	if err := json.NewDecoder(r.Body).Decode(&sd); err != nil {
@@ -303,6 +340,13 @@ func (h *handler) handleSaveSessionGame(w http.ResponseWriter, r *http.Request) 
 
 func (h *handler) handleLoadSessionGame(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !store.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid session id")
+		return
+	}
+	if _, ok := h.authorizeSession(w, r, id, false); !ok {
+		return
+	}
 	data, err := h.store.LoadGameData(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
@@ -313,6 +357,32 @@ func (h *handler) handleLoadSessionGame(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"game_data": data})
+}
+
+func (h *handler) authorizeSession(w http.ResponseWriter, r *http.Request, id string, creatorOnly bool) (*store.Session, bool) {
+	sess, err := h.store.GetSession(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return nil, false
+	}
+	token := r.Header.Get("X-Player-Token")
+	if token == "" {
+		writeError(w, http.StatusUnauthorized, "player token required")
+		return nil, false
+	}
+	valid, creator := false, false
+	for i, player := range sess.LobbyPlayers {
+		if player.Token == token {
+			valid = true
+			creator = i == 0
+			break
+		}
+	}
+	if !valid || creatorOnly && !creator {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return nil, false
+	}
+	return sess, true
 }
 
 func (h *handler) handleListCardSets(w http.ResponseWriter, r *http.Request) {
@@ -341,6 +411,10 @@ func (h *handler) handleCreateCardSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "id is required")
 		return
 	}
+	if !store.ValidID(req.ID) {
+		writeError(w, http.StatusBadRequest, "invalid card_set id")
+		return
+	}
 	if req.Name == "" {
 		req.Name = req.ID
 	}
@@ -357,6 +431,10 @@ func (h *handler) handleCreateCardSet(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) handleGetCardSet(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !store.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid card_set id")
+		return
+	}
 	cs, err := h.store.GetCardSet(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
@@ -367,6 +445,10 @@ func (h *handler) handleGetCardSet(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) handleDeleteCardSet(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !store.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid card_set id")
+		return
+	}
 	if err := h.store.DeleteCardSet(id); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -376,6 +458,10 @@ func (h *handler) handleDeleteCardSet(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) handleSaveCardSetCards(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !store.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid card_set id")
+		return
+	}
 
 	var req struct {
 		Cards []game.Card `json:"cards"`
@@ -395,6 +481,10 @@ func (h *handler) handleSaveCardSetCards(w http.ResponseWriter, r *http.Request)
 
 func (h *handler) handleLoadCardSetCards(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !store.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid card_set id")
+		return
+	}
 	cards, err := h.store.LoadCardSetCards(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
