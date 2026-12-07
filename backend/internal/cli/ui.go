@@ -121,7 +121,7 @@ func PrintStatus(g *game.Game) {
 	for _, p := range g.Players {
 		count := p.CountLandmarks()
 		fmt.Printf("  %s: %d монет, карт: %d, достопримечательностей: %d/%d\n",
-			p.Name, p.Money, len(p.Cards), count, game.WinTarget)
+			p.Name, p.Money, len(p.Cards), count, game.WinTarget())
 	}
 	fmt.Println()
 }

@@ -15,6 +15,7 @@ type handler struct {
 	store          store.Store
 	sessionCleanup func(string)
 	addr           string
+	adminKey       string
 }
 
 type cardRequest struct {
@@ -238,6 +239,7 @@ func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		ID         string `json:"id"`
 		Name       string `json:"name"`
 		MaxPlayers int    `json:"max_players"`
+		HostName   string `json:"host_name"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -254,6 +256,9 @@ func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	if req.Name == "" {
 		req.Name = req.ID
 	}
+	if req.HostName == "" {
+		req.HostName = req.Name
+	}
 	if req.MaxPlayers < 2 || req.MaxPlayers > 5 {
 		req.MaxPlayers = 2
 	}
@@ -262,7 +267,7 @@ func (h *handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	rand.Read(tokenBytes)
 	creatorToken := hex.EncodeToString(tokenBytes)
 
-	sess, err := h.store.CreateSession(req.ID, req.Name, req.MaxPlayers, creatorToken)
+	sess, err := h.store.CreateSession(req.ID, req.Name, req.MaxPlayers, creatorToken, req.HostName)
 	if err != nil {
 		log.Printf("create session: %v", err)
 		writeError(w, http.StatusConflict, err.Error())
@@ -305,7 +310,62 @@ func (h *handler) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.DeleteSession(id); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h.sessionCleanup != nil {
+		h.sessionCleanup(id)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
+}
+
+// isLocalRequest reports whether the request originates from the local device
+// (127.0.0.1 / ::1), either directly or via a trusted proxy header.
+func isLocalRequest(r *http.Request) bool {
+	host := r.RemoteAddr
+	if i := lastIndexColon(host); i >= 0 {
+		host = host[:i]
+	}
+	if host == "127.0.0.1" || host == "::1" || host == "[::1]" || host == "localhost" || host == "0.0.0.0" {
+		return true
+	}
+	for _, f := range r.Header.Values("X-Forwarded-For") {
+		if len(f) >= 7 && (f[:9] == "127.0.0.1" || f[:4] == "::1") {
+			return true
+		}
+	}
+	return false
+}
+
+func lastIndexColon(s string) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i] == ':' {
+			return i
+		}
+	}
+	return -1
+}
+
+// handleAdminDeleteSession deletes any session without the host token.
+// Only allowed from the local device or with a matching admin key.
+func (h *handler) handleAdminDeleteSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := h.store.GetSession(id); err != nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+
+	ok := isLocalRequest(r)
+	if !ok && h.adminKey != "" && h.adminKey == r.Header.Get("X-Admin-Key") {
+		ok = true
+	}
+	if !ok {
+		writeError(w, http.StatusForbidden, "admin access required")
+		return
+	}
+
+	if err := h.store.DeleteSession(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if h.sessionCleanup != nil {

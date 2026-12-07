@@ -1,17 +1,19 @@
 package game
 
 type PlayerState struct {
-	ID             int    `json:"id"`
-	Name           string `json:"name"`
-	Money          int    `json:"money"`
-	Cards          []Card `json:"cards"`
-	Landmarks      []Card `json:"landmarks"`
-	IsCurrent      bool   `json:"is_current"`
-	IsHuman        bool   `json:"is_human"`
-	LandmarkCount  int    `json:"landmark_count"`
-	CanRollTwoDice bool   `json:"can_roll_two_dice"`
-	CanReroll      bool   `json:"can_reroll"`
-	ShoppingMall   bool   `json:"shopping_mall"`
+	ID               int    `json:"id"`
+	Name             string `json:"name"`
+	Money            int    `json:"money"`
+	Cards            []Card `json:"cards"`
+	Landmarks        []Card `json:"landmarks"`
+	IsCurrent        bool   `json:"is_current"`
+	IsHuman          bool   `json:"is_human"`
+	LandmarkCount    int    `json:"landmark_count"`
+	CanRollTwoDice   bool   `json:"can_roll_two_dice"`
+	CanRollThreeDice bool   `json:"can_roll_three_dice"`
+	CanReroll        bool   `json:"can_reroll"`
+	ShoppingMall     bool   `json:"shopping_mall"`
+	CanUseHarbor     bool   `json:"can_use_harbor"`
 }
 
 type GameStateResponse struct {
@@ -35,21 +37,31 @@ type GameStateResponse struct {
 	ExtraTurn          bool          `json:"extra_turn"`
 	CanUseHarbor       bool          `json:"can_use_harbor"`
 	HarborBoosted      bool          `json:"harbor_boosted"`
+	SwapPending        bool          `json:"swap_pending"`
+	MovePending        bool          `json:"move_pending"`
+	DemolishPending    bool          `json:"demolish_pending"`
+	RenovatePending    bool          `json:"renovate_pending"`
+	ExhibitPending     bool          `json:"exhibit_pending"`
+	CanInvest          bool          `json:"can_invest"`
+	InvestedCoins      int           `json:"invested_coins"`
+	RenovatedType      string        `json:"renovated_type,omitempty"`
 }
 
 func toPlayerState(p *Player, currentID int) PlayerState {
 	return PlayerState{
-		ID:             p.ID,
-		Name:           p.Name,
-		Money:          p.Money,
-		Cards:          p.Cards,
-		Landmarks:      p.Landmarks,
-		IsCurrent:      p.ID == currentID,
-		IsHuman:        p.IsHuman,
-		LandmarkCount:  p.CountLandmarks(),
-		CanRollTwoDice: p.CanRollTwoDice(),
-		CanReroll:      p.CanReroll(),
-		ShoppingMall:   p.HasShoppingMall(),
+		ID:               p.ID,
+		Name:             p.Name,
+		Money:            p.Money,
+		Cards:            p.Cards,
+		Landmarks:        p.Landmarks,
+		IsCurrent:        p.ID == currentID,
+		IsHuman:          p.IsHuman,
+		LandmarkCount:    p.CountLandmarks(),
+		CanRollTwoDice:   p.CanRollTwoDice(),
+		CanRollThreeDice: p.CanRollThreeDice(),
+		CanReroll:        p.CanReroll(),
+		ShoppingMall:     p.HasShoppingMall(),
+		CanUseHarbor:     p.HasHarbor(),
 	}
 }
 
@@ -57,7 +69,7 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 	if g.Current() == nil {
 		return &GameStateResponse{
 			SessionID:      sessionID,
-			TotalLandmarks: WinTarget,
+			TotalLandmarks: WinTarget(),
 			YourID:         yourID,
 			GameOver:       true,
 		}
@@ -111,11 +123,19 @@ func (g *Game) ToStateResponse(sessionID string, log []string, yourID int) *Game
 		CanReroll:          canReroll,
 		CanBuy:             canBuy,
 		GameOver:           winner != nil,
-		TotalLandmarks:     WinTarget,
+		TotalLandmarks:     WinTarget(),
 		PlayersCount:       len(g.Players),
 		YourID:             yourID,
 		ExtraTurn:          g.ExtraTurn,
 		CanUseHarbor:       g.Phase == PhaseIncome && isHuman && !g.HarborBoosted && g.Current().HasHarbor() && len(g.DiceResult.Numbers) == 2 && g.DiceResult.Sum >= 10 && winner == nil,
 		HarborBoosted:      g.HarborBoosted,
+		SwapPending:        g.SwapPending,
+		MovePending:        g.MovePending,
+		DemolishPending:    g.DemolishPending,
+		RenovatePending:    g.RenovatePending,
+		ExhibitPending:     g.ExhibitPending,
+		CanInvest:          canBuy && g.Current().CountCardsByID("tech_startup") > 0 && g.Current().Money > 0 && !g.Current().InvestedThisTurn,
+		InvestedCoins:      g.Current().InvestedCoins,
+		RenovatedType:      g.RenovatedType,
 	}
 }

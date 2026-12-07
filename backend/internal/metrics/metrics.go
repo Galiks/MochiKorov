@@ -1,6 +1,14 @@
 package metrics
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"sync"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+var (
+	registerOnce sync.Once
+)
 
 var (
 	GamesStarted = prometheus.NewCounter(prometheus.CounterOpts{
@@ -59,10 +67,12 @@ var (
 )
 
 func Register() {
-	prometheus.MustRegister(
-		GamesStarted, GamesCompleted, TurnsTotal,
-		RollsTotal, RerollsTotal,
-		CardsBoughtTotal, LandmarksBoughtTotal,
-		PlayerMoney, ActiveGames,
-	)
+	registerOnce.Do(func() {
+		prometheus.MustRegister(
+			GamesStarted, GamesCompleted, TurnsTotal,
+			RollsTotal, RerollsTotal,
+			CardsBoughtTotal, LandmarksBoughtTotal,
+			PlayerMoney, ActiveGames,
+		)
+	})
 }

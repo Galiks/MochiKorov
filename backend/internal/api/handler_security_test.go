@@ -12,7 +12,7 @@ import (
 
 func TestPublicSessionResponsesRedactLobbyTokens(t *testing.T) {
 	st := store.NewFileStore(t.TempDir())
-	if _, err := st.CreateSession("room_1", "Host", 4, "secret-token"); err != nil {
+	if _, err := st.CreateSession("room_1", "Host", 4, "secret-token", "Host"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveLobbyPlayers("room_1", []store.LobbyPlayer{{Name: "Host", Token: "secret-token"}, {Name: "Guest", Token: "guest-secret", IsBot: true}}); err != nil {

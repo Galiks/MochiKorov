@@ -1,18 +1,17 @@
 import { useState } from 'react'
-import { ICONS, CARD_COLORS, EFFECT_NAMES } from '../constants'
+import { CARD_COLORS } from '../constants'
+import CardDetailModal from './CardDetailModal'
+import CardFace from './CardFace'
 
 const COLOR_ORDER = ['Blue', 'Green', 'Red', 'Purple']
 
 export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
   const [hiddenColors, setHiddenColors] = useState(new Set())
+  const [marketVisible, setMarketVisible] = useState(true)
+  const [selectedMarket, setSelectedMarket] = useState(null)
+  const [selectedLandmark, setSelectedLandmark] = useState(null)
 
-  if (!state.can_buy) {
-    return (
-      <div id="center-market">
-        <div className="loading">🎲 Бросьте кубики, чтобы открыть рынок</div>
-      </div>
-    )
-  }
+  const canBuy = !!state.can_buy
 
   const items = (state.market || []).filter(item => item.count > 0)
 
@@ -34,41 +33,25 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
 
   const renderMarketCard = (item, color, index) => {
     const c = item.card
-    const icon = ICONS[c.icon] || '❓'
-    const effectName = EFFECT_NAMES[c.effect_type] || ''
-    const effectDesc = c.effect_type
-      ? `+${c.effect_value} ${effectName}`
-      : `+${c.effect_value} монет`
-    const rot = (index % 2 === 0 ? -0.5 : 0.5) + (Math.floor(index / 2) % 2 === 0 ? 0.3 : -0.3)
     return (
       <div
         key={c.id + index}
         className="market-card"
-        style={{ transform: `rotate(${rot}deg)` }}
-        onClick={() => onBuyMarket(c.id)}
-        title={`${c.name} | 🎲${(c.numbers || []).join(',')} | 💰${c.price} | ${effectDesc}`}
+        onClick={() => setSelectedMarket({ item, color })}
       >
-        <span className={`mc-badge color-${color}`}>{c.color}</span>
-        <div className="mc-icon">{icon}</div>
-        <div className="mc-name">{c.name}</div>
-        <div className="mc-meta">
-          <span className="mc-price">💰 {c.price}</span>
-          <span className="mc-stock">×{item.count}</span>
-        </div>
-        {c.numbers && (
-          <div className="mc-dice">🎲{c.numbers.join(',')}</div>
-        )}
-        {effectName && (
-          <div className="mc-effect">{effectDesc}</div>
-        )}
+        <CardFace card={c} count={item.count} />
       </div>
     )
   }
 
   return (
     <div id="center-market">
-      <h3>Рынок</h3>
-      {items.length === 0 && (state.available_landmarks || []).length === 0 ? (
+      <h3 onClick={() => setMarketVisible(!marketVisible)} style={{ cursor: 'pointer' }}>
+        Рынок {marketVisible ? '▴' : '▾'}
+      </h3>
+      {!marketVisible ? null : !canBuy ? (
+        <div className="loading">🎲 Бросьте кубики, чтобы открыть рынок</div>
+      ) : items.length === 0 && (state.available_landmarks || []).length === 0 ? (
         <div className="loading">Рынок пуст</div>
       ) : (
         <>
@@ -78,7 +61,6 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
               if (!colorItems || colorItems.length === 0) return null
               const cssColor = CARD_COLORS[colorName] || 'blue'
               const isHidden = hiddenColors.has(colorName)
-              const totalCount = colorItems.reduce((s, item) => s + item.count, 0)
               return (
                 <span key={colorName} style={{ display: 'contents' }}>
                   <div
@@ -86,7 +68,6 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
                     onClick={() => toggleColor(colorName)}
                   >
                     <span>{colorName}</span>
-                    <span className="cs-count">{totalCount} шт.</span>
                     <span className="cs-arrow">{isHidden ? '▶' : '▼'}</span>
                   </div>
                   {!isHidden && colorItems.map((item, idx) =>
@@ -105,22 +86,38 @@ export default function MarketPanel({ state, onBuyMarket, onBuyLandmark }) {
                   <div
                     key={i}
                     className="market-card landmark-card"
-                    style={{ transform: `rotate(${i % 2 === 0 ? -0.3 : 0.3}deg)` }}
-                    onClick={() => onBuyLandmark(i)}
-                    title={`${lm.name} | 💰${lm.price} монет`}
+                    onClick={() => setSelectedLandmark({ lm, index: i })}
                   >
-                    <span className="mc-badge color-purple">Landmark</span>
-                    <div className="mc-icon">🏛️</div>
-                    <div className="mc-name">{lm.name}</div>
-                    <div className="mc-meta">
-                      <span className="mc-price">💰 {lm.price}</span>
-                    </div>
+                    <CardFace card={lm} />
                   </div>
                 ))}
               </div>
             </>
           )}
         </>
+      )}
+
+      {selectedMarket && (
+        <CardDetailModal
+          card={selectedMarket.item.card}
+          count={selectedMarket.item.count}
+          onBuy={() => {
+            onBuyMarket(selectedMarket.item.card.id)
+            setSelectedMarket(null)
+          }}
+          onClose={() => setSelectedMarket(null)}
+        />
+      )}
+      {selectedLandmark && (
+        <CardDetailModal
+          card={selectedLandmark.lm}
+          count={1}
+          onBuy={() => {
+            onBuyLandmark(selectedLandmark.index)
+            setSelectedLandmark(null)
+          }}
+          onClose={() => setSelectedLandmark(null)}
+        />
       )}
     </div>
   )

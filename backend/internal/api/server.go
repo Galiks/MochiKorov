@@ -20,10 +20,14 @@ type Server struct {
 }
 
 func NewServer(addr string, st store.Store, distDir string) *Server {
+	return NewServerWithAdminKey(addr, st, distDir, "")
+}
+
+func NewServerWithAdminKey(addr string, st store.Store, distDir, adminKey string) *Server {
 	metrics.Register()
 
 	mux := http.NewServeMux()
-	h := &handler{store: st, addr: addr}
+	h := &handler{store: st, addr: addr, adminKey: adminKey}
 
 	mux.Handle("GET /metrics", promhttp.Handler())
 
@@ -45,6 +49,7 @@ func NewServer(addr string, st store.Store, distDir string) *Server {
 	mux.HandleFunc("POST /api/sessions", h.handleCreateSession)
 	mux.HandleFunc("GET /api/sessions/{id}", h.handleGetSession)
 	mux.HandleFunc("DELETE /api/sessions/{id}", h.handleDeleteSession)
+	mux.HandleFunc("DELETE /api/admin/sessions/{id}", h.handleAdminDeleteSession)
 	mux.HandleFunc("PUT /api/sessions/{id}/game", h.handleSaveSessionGame)
 	mux.HandleFunc("GET /api/sessions/{id}/game", h.handleLoadSessionGame)
 

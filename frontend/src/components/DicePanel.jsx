@@ -29,10 +29,10 @@ function DieFace({ value, selected, clickable, onClick }) {
   )
 }
 
-export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip }) {
+export default function DicePanel({ state, isMyTurn, onRoll, onReroll, onContinue, onSkip }) {
   const [diceCount, setDiceCount] = useState(1)
-  const [selectedDice, setSelectedDice] = useState([])
   const [useHarbor, setUseHarbor] = useState(false)
+  const [selectedDice, setSelectedDice] = useState([])
 
   const toggleDie = (idx) => {
     setSelectedDice((prev) =>
@@ -41,7 +41,8 @@ export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip 
   }
 
   const handleRoll = () => {
-    onRoll(diceCount)
+    onRoll(diceCount, useHarbor)
+    setUseHarbor(false)
   }
 
   const handleReroll = () => {
@@ -54,17 +55,25 @@ export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip 
   }
 
   const p = state.current_player
-  const canTwoDice = p?.can_roll_two_dice
+  const canThreeDice = p?.can_roll_three_dice
+  const maxDice = canThreeDice ? 3 : (p?.can_roll_two_dice ? 2 : 1)
   const effectiveDiceCount = (state.can_roll && state.phase === 'roll') ? diceCount : (state.dice?.numbers?.length || 1)
   const isRerollPhase = state.can_reroll && state.phase === 'income'
+
+  const renovatedName = state.renovated_type
+    ? ({ bakery: 'Пекарня', convenience_store: 'Магазин', ranch: 'Ранчо', forest: 'Лес', wheat_field: 'Пшеничное поле' })[state.renovated_type] || state.renovated_type
+    : null
 
   return (
     <div className="current-player-info">
       <h2 id="current-name">🎲 Ход: {p?.name} (💰 {p?.money})</h2>
+      {renovatedName && (
+        <div className="renovation-notice">🔧 Закрыто на реновацию: {renovatedName}</div>
+      )}
 
       <div className="dice-area">
         <div className="dice-display">
-          {state.phase === 'roll' && !state.dice?.numbers?.length ? (
+          {isMyTurn && state.phase === 'roll' && !state.dice?.numbers?.length ? (
             <div className="loading">Нажмите "Бросить кубики"</div>
           ) : state.dice?.numbers?.length > 0 ? (
             <>
@@ -88,21 +97,21 @@ export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip 
         </div>
 
         <div className="actions">
-          {state.can_roll && (
+          {isMyTurn && state.can_roll && (
             <button className="btn-primary" onClick={handleRoll}>🎲 Бросить кубики</button>
           )}
-          {state.can_reroll && (
+          {isMyTurn && state.can_reroll && (
             <button className="btn-secondary" onClick={handleReroll}>🔄 Перебросить</button>
           )}
-          {state.phase === 'income' && (
+          {isMyTurn && state.phase === 'income' && (
             <button className="btn-primary" onClick={handleContinue}>▶ Получить доход</button>
           )}
-          {state.can_buy && (
+          {isMyTurn && state.can_buy && (
             <button className="btn-secondary" onClick={onSkip}>⏭ Пропустить ход</button>
           )}
         </div>
 
-        {(state.can_roll || state.can_use_harbor) && (
+        {isMyTurn && (state.can_roll || state.can_use_harbor) && (
           <div className="dice-switch">
             {state.can_use_harbor && (
               <button
@@ -113,20 +122,15 @@ export default function DicePanel({ state, onRoll, onReroll, onContinue, onSkip 
                 ⚓ +2
               </button>
             )}
-            <button
-              className={`btn-dice${diceCount === 1 ? ' active' : ''}`}
-              onClick={() => setDiceCount(1)}
-            >
-              1 кубик
-            </button>
-            <button
-              className={`btn-dice${diceCount === 2 ? ' active' : ''}`}
-              onClick={() => setDiceCount(2)}
-              disabled={!canTwoDice}
-              title={canTwoDice ? '' : 'Нужен Порт или ЖД Вокзал'}
-            >
-              2 кубика
-            </button>
+            {state.can_roll && maxDice > 1 && Array.from({ length: maxDice }, (_, i) => i + 1).map((n) => (
+              <button
+                key={n}
+                className={`btn-dice${diceCount === n ? ' active' : ''}`}
+                onClick={() => setDiceCount(n)}
+              >
+                {n} {n === 1 ? 'кубик' : n < 5 ? 'кубика' : 'кубиков'}
+              </button>
+            ))}
           </div>
         )}
       </div>

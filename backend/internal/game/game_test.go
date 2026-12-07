@@ -22,6 +22,7 @@ func newTestGameNoStarterCards() *Game {
 	for _, p := range g.Players {
 		p.Cards = nil
 		p.Money = 0
+		p.Landmarks = nil
 	}
 	return g
 }
@@ -76,8 +77,12 @@ func TestNewGamePlayersStartWithWheatAndBakery(t *testing.T) {
 func TestNewGamePlayersStartWithNoLandmarks(t *testing.T) {
 	g := newTestGame()
 	for _, p := range g.Players {
+		// Players start with only the free City Hall (Ратуша) landmark.
 		if len(p.Landmarks) != 1 || !p.HasCityHall() {
-			t.Fatalf("player %s should start with City Hall, got %v", p.Name, p.Landmarks)
+			t.Fatalf("player %s should start with only City Hall, got %v", p.Name, p.Landmarks)
+		}
+		if p.CountLandmarks() != 0 {
+			t.Fatalf("City Hall must not count toward constructed landmarks, got %d", p.CountLandmarks())
 		}
 	}
 }
@@ -155,9 +160,39 @@ func TestRollWithTwoDiceWithHarborOnlyFallsBackToOne(t *testing.T) {
 
 func TestInvalidDiceCount(t *testing.T) {
 	g := newTestGame()
-	_, err := g.RollWith(3)
+	_, err := g.RollWith(4)
 	if err == nil {
-		t.Fatal("expected error for invalid dice count 3")
+		t.Fatal("expected error for invalid dice count 4")
+	}
+	_, err = g.RollWith(0)
+	if err == nil {
+		t.Fatal("expected error for invalid dice count 0")
+	}
+}
+
+func TestRollWithThreeDiceFallsBackWithoutAirport(t *testing.T) {
+	g := newTestGame()
+	// Without the Airport landmark, requesting 3 dice falls back to 2 (or 1 without train station).
+	result, err := g.RollWith(3)
+	if err != nil {
+		t.Fatalf("RollWith(3) failed: %v", err)
+	}
+	if len(result.Numbers) > 2 {
+		t.Fatalf("expected fallback to <=2 dice without airport, got %d", len(result.Numbers))
+	}
+}
+
+func TestRollWithThreeDiceWithAirport(t *testing.T) {
+	g := newTestGame()
+	g.Current().Landmarks = append(g.Current().Landmarks,
+		Card{ID: "airport", Name: string(LandmarkAirport), Price: 30, Type: TypeLandmark},
+	)
+	result, err := g.RollWith(3)
+	if err != nil {
+		t.Fatalf("RollWith(3) with airport failed: %v", err)
+	}
+	if len(result.Numbers) != 3 {
+		t.Fatalf("expected 3 dice with airport, got %d", len(result.Numbers))
 	}
 }
 
@@ -694,7 +729,8 @@ func TestEndTurnExtraTurn(t *testing.T) {
 func TestCheckWin(t *testing.T) {
 	g := newTestGame()
 	player := g.Current()
-	for i := 0; i < WinTarget; i++ {
+	target := WinTarget()
+	for i := 0; i < target; i++ {
 		player.Landmarks = append(player.Landmarks,
 			Card{ID: fmt.Sprintf("lm_%d", i), Name: fmt.Sprintf("LM %d", i), Price: uint8(i + 1), Type: TypeLandmark},
 		)
@@ -1078,7 +1114,8 @@ func TestBuyLandmarkTriggersCheckWin(t *testing.T) {
 	player.Money = 100
 	g.Phase = PhaseBuy
 
-	for i := 0; i < WinTarget; i++ {
+	target := WinTarget()
+	for i := 0; i < target; i++ {
 		avail := g.AvailableLandmarks()
 		if len(avail) == 0 {
 			break
@@ -1200,8 +1237,8 @@ func TestAIChooseDiceCountPrefersOneForLowNumbers(t *testing.T) {
 
 func TestHarborSetupAndVictoryTarget(t *testing.T) {
 	g := newTestGame()
-	if WinTarget != 6 {
-		t.Fatalf("Harbor victory target should be six, got %d", WinTarget)
+	if WinTarget() != 6 {
+		t.Fatalf("Harbor victory target should be six, got %d", WinTarget())
 	}
 	if !g.Current().HasCityHall() || g.Current().CountLandmarks() != 0 {
 		t.Fatalf("City Hall should start constructed but not count toward the six landmarks")
@@ -1410,5 +1447,81 @@ func TestAirportDoesNotPayAfterBuilding(t *testing.T) {
 	g.EndTurn()
 	if g.Players[0].Money != money {
 		t.Fatalf("Airport paid after a build: %d -> %d", money, g.Players[0].Money)
+	}
+}
+
+func TestActivateCardsAggregatesSameCard(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Money = 0
+	bakery, _ := GetEstablishment("bakery")
+	player.Cards = append(player.Cards, bakery, bakery, bakery)
+	setDice(g, 2)
+	g.Phase = PhaseIncome
+
+	log := g.ActivateCards()
+
+	aggFound := false
+	for _, line := range log {
+		if contains(line, "Пекарня") && contains(line, "×3") {
+			aggFound = true
+		}
+	}
+	if !aggFound {
+		t.Fatalf("expected aggregated log line with ×3, got: %v", log)
+	}
+	if player.Money != 3 {
+		t.Fatalf("expected 3 coins (3×1 from bakeries), got %d", player.Money)
+	}
+}
+
+func contains(s, sub string) bool {
+	return len(s) >= len(sub) && (func() bool {
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+		return false
+	})()
+}
+
+func TestWinUntilAllLandmarksBought(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Money = 100
+	g.Phase = PhaseBuy
+
+	for len(g.AvailableLandmarks()) > 0 {
+		if err := g.BuyLandmark(g.AvailableLandmarks()[0].ID); err != nil {
+			t.Fatalf("BuyLandmark failed: %v", err)
+		}
+	}
+	if len(g.AvailableLandmarks()) != 0 {
+		t.Fatalf("expected no landmarks left, got %d", len(g.AvailableLandmarks()))
+	}
+	winner := g.CheckWin()
+	if winner == nil {
+		t.Fatal("expected winner after buying all landmarks")
+	}
+}
+
+func TestNoWinWithMostButNotAllLandmarks(t *testing.T) {
+	g := newTestGameNoStarterCards()
+	player := g.Current()
+	player.Money = 100
+	g.Phase = PhaseBuy
+
+	landmarks := g.AvailableLandmarks()
+	if len(landmarks) <= 1 {
+		t.Fatalf("expected more than 1 landmark, got %d", len(landmarks))
+	}
+	for i := 0; i < len(landmarks)-1; i++ {
+		if err := g.BuyLandmark(g.AvailableLandmarks()[0].ID); err != nil {
+			t.Fatalf("BuyLandmark failed: %v", err)
+		}
+	}
+	if w := g.CheckWin(); w != nil {
+		t.Fatalf("expected NO winner with one landmark left, got %s", w.Name)
 	}
 }

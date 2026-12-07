@@ -29,3 +29,5 @@ GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$OUT/mochikorov
 
 echo "==> Done. Binaries in $OUT"
 ls -lh "$OUT"
+
+cp "$OUT/mochikorov-linux-amd64" "$ROOT/mochikorov"

@@ -29,6 +29,9 @@ func (g *Game) DoAITurn() []string {
 
 	actLog := g.ActivateCards()
 	log = append(log, actLog...)
+	if et := g.CheckExtraTurnLog(); et != "" {
+		log = append(log, et)
+	}
 
 	bought := false
 	phase := aiCurrentPhase(player)

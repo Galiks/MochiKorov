@@ -42,6 +42,12 @@ func (h *handler) lockFor(sessionID string) *sync.Mutex {
 func (h *handler) DeleteSessionLock(sessionID string) {
 	h.sessionLocks.Delete(sessionID)
 	if h.wsHub != nil {
+		h.wsHub.Broadcast(sessionID, func(playerID int) interface{} {
+			return map[string]interface{}{
+				"type":   "session_ended",
+				"reason": "host_deleted",
+			}
+		})
 		h.wsHub.DeleteSession(sessionID)
 	}
 }
@@ -504,17 +510,13 @@ func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var startReq struct {
-		AutoFillBots *bool `json:"auto_fill_bots"`
+		AutoFillBots  *bool    `json:"auto_fill_bots"`
+		DisabledCards []string `json:"disabled_cards"`
 	}
 	json.NewDecoder(r.Body).Decode(&startReq)
 	autoFill := true
 	if startReq.AutoFillBots != nil {
 		autoFill = *startReq.AutoFillBots
-	}
-
-	if len(sess.LobbyPlayers) == 0 {
-		writeError(w, http.StatusBadRequest, "Нет игроков в комнате")
-		return
 	}
 
 	var humanDefs, botDefs []game.PlayerDef
@@ -536,7 +538,7 @@ func (h *handler) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	g := game.NewGame(defs)
+	g := game.NewGameWithDisabled(defs, startReq.DisabledCards)
 
 	if err := h.saveGame(id, g); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -611,7 +613,8 @@ func (h *handler) handleRoll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var rollReq struct {
-		DiceCount int `json:"dice_count"`
+		DiceCount int  `json:"dice_count"`
+		UseHarbor bool `json:"use_harbor"`
 	}
 	json.NewDecoder(r.Body).Decode(&rollReq)
 
@@ -621,7 +624,22 @@ func (h *handler) handleRoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if rollReq.UseHarbor && g.Current().HasHarbor() && !g.HarborUsed {
+		g.DiceResult.Sum += 2
+		g.HarborUsed = true
+		result.Sum += 2
+	}
+
 	log := []string{fmt.Sprintf("%s бросает кубики: %s", g.Current().Name, game.FormatDice(result))}
+	if len(result.Numbers) == 2 {
+		log = append(log, fmt.Sprintf("%s бросает два кубика (ЖД ВОКЗАЛ)", g.Current().Name))
+	}
+	if len(result.Numbers) == 3 {
+		log = append(log, fmt.Sprintf("%s бросает три кубика (АЭРОПОРТ)", g.Current().Name))
+	}
+	if g.HarborUsed {
+		log = append(log, fmt.Sprintf("%s использует Бухту: +2 к сумме", g.Current().Name))
+	}
 
 	if err := h.saveGame(id, g); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -675,6 +693,9 @@ func (h *handler) handleCollect(w http.ResponseWriter, r *http.Request) {
 	})
 	log := make([]string, 0)
 	log = append(log, actLog...)
+	if et := g.CheckExtraTurnLog(); et != "" {
+		log = append(log, et)
+	}
 
 	if err := h.saveGame(id, g); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -832,6 +853,141 @@ func (h *handler) handleBuy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	resp := h.stateResponse(id, g, log, playerID)
+	writeJSON(w, http.StatusOK, resp)
+	h.broadcastState(id, g, log)
+}
+
+func (h *handler) handleSwap(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	var req struct {
+		TargetPlayer int    `json:"target_player"`
+		GiveCardID   string `json:"give_card_id"`
+		TakeCardID   string `json:"take_card_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+
+	lock := h.lockFor(id)
+	lock.Lock()
+	defer lock.Unlock()
+
+	g, playerID, ok := h.tokenPlayerGuard(w, r, id)
+	if !ok {
+		return
+	}
+
+	if g.Phase != game.PhaseBuy {
+		writeError(w, http.StatusBadRequest, "cannot swap now")
+		return
+	}
+	if !g.SwapPending {
+		writeError(w, http.StatusBadRequest, "no swap pending")
+		return
+	}
+
+	if err := g.DoSwap(req.GiveCardID, req.TargetPlayer, req.TakeCardID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	active := g.Current()
+	target := g.Players[req.TargetPlayer]
+	log := []string{fmt.Sprintf("%s обменивается с %s через Деловой центр", active.Name, target.Name)}
+
+	if err := h.saveGame(id, g); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.pushLog(id, g.Turn, g.CurrentPlayer, "swap", map[string]interface{}{
+		"player_name": active.Name, "target": target.Name,
+	})
+
+	resp := h.stateResponse(id, g, log, playerID)
+	writeJSON(w, http.StatusOK, resp)
+	h.broadcastState(id, g, log)
+}
+
+func (h *handler) handleCardAction(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	var req struct {
+		Action       string `json:"action"`
+		TargetPlayer int    `json:"target_player"`
+		GiveCardID   string `json:"give_card_id"`
+		CardID       string `json:"card_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+
+	lock := h.lockFor(id)
+	lock.Lock()
+	defer lock.Unlock()
+
+	g, playerID, ok := h.tokenPlayerGuard(w, r, id)
+	if !ok {
+		return
+	}
+	if g.Phase != game.PhaseBuy {
+		writeError(w, http.StatusBadRequest, "cannot act now")
+		return
+	}
+
+	var log []string
+	switch req.Action {
+	case "move":
+		if err := g.DoMove(req.GiveCardID, req.TargetPlayer, 4); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log = []string{fmt.Sprintf("%s передаёт предприятие через Переездную компанию и получает 4 монеты", g.Current().Name)}
+
+	case "demolish":
+		if err := g.DoDemolish(req.CardID, 8); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log = []string{fmt.Sprintf("%s сносит достопримечательность и получает 8 монет", g.Current().Name)}
+
+	case "renovate":
+		if err := g.DoRenovate(req.CardID); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log = []string{fmt.Sprintf("%s закрывает на реновацию предприятия типа %s", g.Current().Name, req.CardID)}
+
+	case "invest":
+		if err := g.DoInvest(); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log = []string{fmt.Sprintf("%s инвестирует 1 монету в Тех-стартап", g.Current().Name)}
+
+	case "exhibit":
+		if err := g.DoExhibit(req.CardID); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log = []string{fmt.Sprintf("%s активирует предприятие через Выставочный зал", g.Current().Name)}
+
+	default:
+		writeError(w, http.StatusBadRequest, "invalid action")
+		return
+	}
+
+	if err := h.saveGame(id, g); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.pushLog(id, g.Turn, g.CurrentPlayer, req.Action, map[string]interface{}{
+		"player_name": g.Current().Name,
+	})
 
 	resp := h.stateResponse(id, g, log, playerID)
 	writeJSON(w, http.StatusOK, resp)

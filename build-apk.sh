@@ -26,7 +26,7 @@ export PATH="$GOBIN:$PATH"
 AAR_DIR="$ROOT/android/app/libs"
 mkdir -p "$AAR_DIR"
 cd "$ROOT/backend"
-"$GOBIN/gomobile" bind -target=android -o "$AAR_DIR/mochikorov.aar" ./mobile
+"$GOBIN/gomobile" bind -target=android -androidapi=21 -o "$AAR_DIR/mochikorov.aar" ./mobile
 
 echo "==> [4/4] Gradle assembleDebug"
 cd "$ROOT/android"

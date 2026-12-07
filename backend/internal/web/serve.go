@@ -17,6 +17,8 @@ func RegisterGameRoutes(mux *http.ServeMux, st store.Store) *handler {
 	mux.HandleFunc("POST /api/game/{id}/collect", h.handleCollect)
 	mux.HandleFunc("POST /api/game/{id}/reroll", h.handleReroll)
 	mux.HandleFunc("POST /api/game/{id}/buy", h.handleBuy)
+	mux.HandleFunc("POST /api/game/{id}/swap", h.handleSwap)
+	mux.HandleFunc("POST /api/game/{id}/action", h.handleCardAction)
 	mux.HandleFunc("POST /api/game/{id}/end-turn", h.handleEndTurn)
 
 	mux.HandleFunc("GET /api/sessions/{id}/lobby", h.handleLobbyState)

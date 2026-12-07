@@ -12,7 +12,7 @@ func TestFileStoreRejectsTraversalIDs(t *testing.T) {
 	badIDs := []string{"../outside", `..\outside`, `sub\..\outside`, "", ".", ".."}
 	for _, id := range badIDs {
 		t.Run(id, func(t *testing.T) {
-			if _, err := s.CreateSession(id, "x", 2, "token"); err == nil {
+			if _, err := s.CreateSession(id, "x", 2, "token", "x"); err == nil {
 				t.Fatalf("CreateSession accepted %q", id)
 			}
 			if _, err := s.CreateCardSet(id, "x"); err == nil {

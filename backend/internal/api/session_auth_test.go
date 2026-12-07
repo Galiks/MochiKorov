@@ -21,7 +21,7 @@ func authRequest(method, id, token, body string) *http.Request {
 
 func TestSessionDeleteRequiresCreator(t *testing.T) {
 	st := store.NewFileStore(t.TempDir())
-	if _, err := st.CreateSession("room", "Host", 3, "creator"); err != nil {
+	if _, err := st.CreateSession("room", "Host", 3, "creator", "Host"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveLobbyPlayers("room", []store.LobbyPlayer{{Name: "Host", Token: "creator"}, {Name: "Guest", Token: "member"}}); err != nil {
@@ -51,7 +51,7 @@ func TestSessionDeleteRequiresCreator(t *testing.T) {
 
 func TestSessionGameSaveAndLoadRequireTokens(t *testing.T) {
 	st := store.NewFileStore(t.TempDir())
-	if _, err := st.CreateSession("room", "Host", 3, "creator"); err != nil {
+	if _, err := st.CreateSession("room", "Host", 3, "creator", "Host"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveLobbyPlayers("room", []store.LobbyPlayer{{Name: "Host", Token: "creator"}, {Name: "Guest", Token: "member"}}); err != nil {

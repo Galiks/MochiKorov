@@ -158,7 +158,7 @@ func (s *FileStore) ListSessions() ([]Session, error) {
 	return result, nil
 }
 
-func (s *FileStore) CreateSession(id, name string, maxPlayers int, creatorToken string) (*Session, error) {
+func (s *FileStore) CreateSession(id, name string, maxPlayers int, creatorToken, hostName string) (*Session, error) {
 	if err := checkID("session", id); err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func (s *FileStore) CreateSession(id, name string, maxPlayers int, creatorToken 
 		UpdatedAt:  now,
 		MaxPlayers: maxPlayers,
 		LobbyPlayers: []LobbyPlayer{
-			{Name: name, Token: creatorToken},
+			{Name: hostName, Token: creatorToken},
 		},
 	}
 

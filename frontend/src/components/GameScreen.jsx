@@ -1,11 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api'
+import { safeGet, safeRemove } from '../storage'
 import DicePanel from './DicePanel'
 import MarketPanel from './MarketPanel'
 import PlayerList from './PlayerList'
 import LogPanel from './LogPanel'
+import MyCards from './MyCards'
 import WinnerOverlay from './WinnerOverlay'
 import LobbyScreen from './LobbyScreen'
+import SwapModal from './SwapModal'
+import ActionModal from './ActionModal'
 
 const BASE_TITLE = 'МАЧИ КОРО'
 const MY_TURN_TITLE = '🎲 Твой ход! — МАЧИ КОРО'
@@ -55,7 +59,10 @@ export default function GameScreen({ sessionId, onBack }) {
   const [gameStarted, setGameStarted] = useState(false)
   const [eventLog, setEventLog] = useState([])
   const [error, setError] = useState(null)
+  const [notice, setNotice] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [swapDismissed, setSwapDismissed] = useState(false)
+  const [actionDismissed, setActionDismissed] = useState(false)
   const gameStateRef = useRef(gameState)
   const errorTimerRef = useRef(null)
   const wsRef = useRef(null)
@@ -64,6 +71,8 @@ export default function GameScreen({ sessionId, onBack }) {
   const logIdRef = useRef(0)
   const lastLogBatchRef = useRef({ key: '', time: 0 })
   const titleTimerRef = useRef(null)
+  const sessionEndedRef = useRef(false)
+  const noticeTimerRef = useRef(null)
 
   useEffect(() => {
     if (error) {
@@ -77,6 +86,18 @@ export default function GameScreen({ sessionId, onBack }) {
 
   useEffect(() => {
     gameStateRef.current = gameState
+  }, [gameState])
+
+  useEffect(() => {
+    if (gameState && !gameState.swap_pending) {
+      setSwapDismissed(false)
+    }
+  }, [gameState])
+
+  useEffect(() => {
+    if (gameState && !(gameState.move_pending || gameState.demolish_pending || gameState.renovate_pending || gameState.exhibit_pending)) {
+      setActionDismissed(false)
+    }
   }, [gameState])
 
   const appendLogs = useCallback((lines) => {
@@ -123,8 +144,24 @@ export default function GameScreen({ sessionId, onBack }) {
     return () => clearInterval(interval)
   }, [gameStarted, refreshGame])
 
+  // NOTE: declared before connectWs because connectWs depends on it
+  // (referencing a const declared later throws a TDZ ReferenceError).
+  const handleSessionEnded = useCallback((reason) => {
+    if (sessionEndedRef.current) return
+    sessionEndedRef.current = true
+    safeRemove(`mochi_token_${sessionId}`)
+    if (wsRef.current) {
+      wsRef.current.onclose = null
+      wsRef.current.close()
+    }
+    if (wsRetryTimerRef.current) clearTimeout(wsRetryTimerRef.current)
+    setNotice(reason === 'session_not_found' ? 'Комната больше не существует' : 'Хост закрыл комнату')
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = setTimeout(() => onBack(), 1500)
+  }, [sessionId, onBack])
+
   const connectWs = useCallback(() => {
-    const token = localStorage.getItem(`mochi_token_${sessionId}`)
+    const token = safeGet(`mochi_token_${sessionId}`)
     if (!token) return
 
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
@@ -139,6 +176,10 @@ export default function GameScreen({ sessionId, onBack }) {
     ws.onmessage = (e) => {
       try {
         const data = JSON.parse(e.data)
+        if (data.type === 'session_ended') {
+          handleSessionEnded(data.reason)
+          return
+        }
         if (data.error) {
           setError(data.error)
           return
@@ -151,6 +192,7 @@ export default function GameScreen({ sessionId, onBack }) {
 
     ws.onclose = () => {
       wsRef.current = null
+      if (sessionEndedRef.current) return
       const delay = Math.min(1000 * Math.pow(2, wsRetryRef.current), 30000)
       wsRetryRef.current += 1
       if (wsRetryTimerRef.current) clearTimeout(wsRetryTimerRef.current)
@@ -160,7 +202,7 @@ export default function GameScreen({ sessionId, onBack }) {
     ws.onerror = (e) => {
       console.error('ws error', e)
     }
-  }, [sessionId, applyServerState])
+  }, [sessionId, applyServerState, handleSessionEnded])
 
   useEffect(() => {
     connectWs()
@@ -198,12 +240,21 @@ export default function GameScreen({ sessionId, onBack }) {
     onBack()
   }, [sessionId, onBack])
 
-  const handleRoll = useCallback(async (diceCount) => {
+  const handleCloseRoom = useCallback(async () => {
+    if (!confirm('Закрыть комнату для всех игроков?')) return
+    try {
+      await api(`/api/sessions/${sessionId}`, { method: 'DELETE' })
+    } catch (e) {
+      alert(e.message)
+    }
+  }, [sessionId])
+
+  const handleRoll = useCallback(async (diceCount, useHarbor) => {
     setLoading(true)
     try {
       let data = await api(`/api/game/${sessionId}/roll`, {
         method: 'POST',
-        body: JSON.stringify({ dice_count: diceCount }),
+        body: JSON.stringify({ dice_count: diceCount, use_harbor: !!useHarbor }),
       })
       await updateState({ data })
     } catch (e) {
@@ -293,6 +344,40 @@ export default function GameScreen({ sessionId, onBack }) {
     }
   }, [sessionId, endTurnAndAI])
 
+  const handleSwap = useCallback(async (targetPlayer, giveCardID, takeCardID) => {
+    setLoading(true)
+    try {
+      const data = await api(`/api/game/${sessionId}/swap`, {
+        method: 'POST',
+        body: JSON.stringify({ target_player: targetPlayer, give_card_id: giveCardID, take_card_id: takeCardID }),
+      })
+      await updateState({ data })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [sessionId, updateState])
+
+  const handleCardAction = useCallback(async (action, params) => {
+    setLoading(true)
+    try {
+      const data = await api(`/api/game/${sessionId}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action, ...params }),
+      })
+      await updateState({ data })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [sessionId, updateState])
+
+  const handleInvest = useCallback(async () => {
+    await handleCardAction('invest', {})
+  }, [handleCardAction])
+
   const handleGameStart = useCallback((data) => {
     setGameState(data)
     setGameStarted(true)
@@ -345,11 +430,22 @@ export default function GameScreen({ sessionId, onBack }) {
   }, [])
 
   if (!gameStarted) {
-    return <LobbyScreen sessionId={sessionId} onGameStart={handleGameStart} />
+    return (
+      <>
+        {notice && <div className="notice-banner">{notice}</div>}
+        <LobbyScreen
+          sessionId={sessionId}
+          onGameStart={handleGameStart}
+          onSessionEnded={handleSessionEnded}
+          onBack={onBack}
+        />
+      </>
+    )
   }
 
   return (
     <div className="game-screen">
+      {notice && <div className="notice-banner">{notice}</div>}
       {error && <div className="error-banner">{error}</div>}
       {loading && <div className="loading-overlay"><div className="spinner" /></div>}
       <header>
@@ -361,32 +457,47 @@ export default function GameScreen({ sessionId, onBack }) {
           {gameState && (
             <span className="turn-display">Ход {gameState.turn + 1}</span>
           )}
+          {gameState && gameState.your_id === 0 && (
+            <button
+              className="btn-small"
+              onClick={handleCloseRoom}
+              title="Закрыть комнату для всех"
+              style={{ color: 'var(--red)' }}
+            >
+              ✕ Закрыть комнату
+            </button>
+          )}
           <button className="btn-small" onClick={handleBack}>← К сессиям</button>
         </div>
       </header>
 
       {gameState ? (
         <div className="game-layout">
+          <DicePanel
+            state={gameState}
+            isMyTurn={gameState.current_player?.id === gameState.your_id}
+            onRoll={handleRoll}
+            onReroll={handleReroll}
+            onContinue={handleContinue}
+            onSkip={handleSkip}
+          />
+
+          <MyCards
+            cards={gameState.players?.find(p => p.id === gameState.your_id)?.cards || []}
+            landmarks={gameState.players?.find(p => p.id === gameState.your_id)?.landmarks || []}
+          />
+
           <PlayerList
             players={gameState.players}
             state={gameState}
             yourID={gameState.your_id}
           />
 
-          <main className="panel-center">
-            <MarketPanel
-              state={gameState}
-              onBuyMarket={handleBuyMarket}
-              onBuyLandmark={handleBuyLandmark}
-            />
-            <DicePanel
-              state={gameState}
-              onRoll={handleRoll}
-              onReroll={handleReroll}
-              onContinue={handleContinue}
-              onSkip={handleSkip}
-            />
-          </main>
+          <MarketPanel
+            state={gameState}
+            onBuyMarket={handleBuyMarket}
+            onBuyLandmark={handleBuyLandmark}
+          />
 
           <LogPanel log={eventLog} />
         </div>
@@ -395,6 +506,43 @@ export default function GameScreen({ sessionId, onBack }) {
       {gameState?.winner && (
         <WinnerOverlay winner={gameState.winner} onClose={onBack} />
       )}
+
+      {gameState && gameState.swap_pending && isMyTurnNow(gameState) && gameState.phase === 'buy' && !swapDismissed && (
+        <SwapModal
+          state={gameState}
+          onSwap={handleSwap}
+          onSkip={() => setSwapDismissed(true)}
+        />
+      )}
+
+      {gameState && pendingAction(gameState) && isMyTurnNow(gameState) && gameState.phase === 'buy' && !actionDismissed && (
+        <ActionModal
+          action={pendingAction(gameState)}
+          state={gameState}
+          onAction={(params) => handleCardAction(pendingAction(gameState), params)}
+          onSkip={() => setActionDismissed(true)}
+        />
+      )}
+
+      {gameState && gameState.can_invest && isMyTurnNow(gameState) && gameState.phase === 'buy' && (
+        <div className="invest-bar">
+          <button className="btn-secondary" onClick={handleInvest}>
+            📈 Инвестировать 1 (вложено: {gameState.invested_coins})
+          </button>
+        </div>
+      )}
     </div>
   )
+}
+
+function isMyTurnNow(state) {
+  return state.current_player?.id === state.your_id
+}
+
+function pendingAction(state) {
+  if (state.move_pending) return 'move'
+  if (state.demolish_pending) return 'demolish'
+  if (state.renovate_pending) return 'renovate'
+  if (state.exhibit_pending) return 'exhibit'
+  return null
 }

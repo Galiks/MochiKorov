@@ -7,33 +7,44 @@ import (
 )
 
 type SaveData struct {
-	Version          int          `json:"version"`
-	Players          []SavePlayer `json:"players"`
-	CurrentPlayer    int          `json:"current_player"`
-	Market           []SaveMarket `json:"market"`
-	Turn             int          `json:"turn"`
-	Phase            uint8        `json:"phase"`
-	DiceNumbers      []int        `json:"dice_numbers,omitempty"`
-	DiceSum          int          `json:"dice_sum,omitempty"`
-	DiceCount        int          `json:"dice_count,omitempty"`
-	ExtraTurn        bool         `json:"extra_turn"`
-	HarborBoosted    bool         `json:"harbor_boosted"`
-	BuiltThisTurn    bool         `json:"built_this_turn"`
-	CityHallEligible bool         `json:"city_hall_eligible"`
-	CityHallUsed     bool         `json:"city_hall_used"`
-	WinnerID         *int         `json:"winner_id,omitempty"`
+	Version           int          `json:"version"`
+	Players           []SavePlayer `json:"players"`
+	CurrentPlayer     int          `json:"current_player"`
+	Market            []SaveMarket `json:"market"`
+	Turn              int          `json:"turn"`
+	Phase             uint8        `json:"phase"`
+	DiceNumbers       []int        `json:"dice_numbers,omitempty"`
+	DiceSum           int          `json:"dice_sum,omitempty"`
+	DiceCount         int          `json:"dice_count,omitempty"`
+	ExtraTurn         bool         `json:"extra_turn"`
+	HarborBoosted     bool         `json:"harbor_boosted"`
+	BuiltThisTurn     bool         `json:"built_this_turn"`
+	CityHallEligible  bool         `json:"city_hall_eligible"`
+	CityHallUsed      bool         `json:"city_hall_used"`
+	WinnerID          *int         `json:"winner_id,omitempty"`
+	SwapPending       bool         `json:"swap_pending"`
+	HarborUsed        bool         `json:"harbor_used"`
+	MovePending       bool         `json:"move_pending,omitempty"`
+	DemolishPending   bool         `json:"demolish_pending,omitempty"`
+	DemolishRemaining int          `json:"demolish_remaining,omitempty"`
+	RenovatePending   bool         `json:"renovate_pending,omitempty"`
+	ExhibitPending    bool         `json:"exhibit_pending,omitempty"`
+	RenovatedType     string       `json:"renovated_type,omitempty"`
+	DisabledCards     []string     `json:"disabled_cards,omitempty"`
 }
 
 const SaveVersion = 1
 
 type SavePlayer struct {
-	ID        int    `json:"id"`
-	Name      string `json:"name"`
-	Money     int    `json:"money"`
-	Cards     []Card `json:"cards"`
-	Landmarks []Card `json:"landmarks"`
-	IsHuman   bool   `json:"is_human"`
-	Rerolled  bool   `json:"rerolled"`
+	ID               int    `json:"id"`
+	Name             string `json:"name"`
+	Money            int    `json:"money"`
+	Cards            []Card `json:"cards"`
+	Landmarks        []Card `json:"landmarks"`
+	IsHuman          bool   `json:"is_human"`
+	Rerolled         bool   `json:"rerolled"`
+	InvestedCoins    int    `json:"invested_coins,omitempty"`
+	InvestedThisTurn bool   `json:"invested_this_turn,omitempty"`
 }
 
 type SaveMarket struct {
@@ -43,18 +54,27 @@ type SaveMarket struct {
 
 func (g *Game) ToSaveData() *SaveData {
 	sd := &SaveData{
-		Version:          SaveVersion,
-		CurrentPlayer:    g.CurrentPlayer,
-		Turn:             g.Turn,
-		Phase:            uint8(g.Phase),
-		DiceNumbers:      g.DiceResult.Numbers,
-		DiceSum:          g.DiceResult.Sum,
-		DiceCount:        g.DiceCount,
-		ExtraTurn:        g.ExtraTurn,
-		HarborBoosted:    g.HarborBoosted,
-		BuiltThisTurn:    g.builtThisTurn,
-		CityHallEligible: g.cityHallEligible,
-		CityHallUsed:     g.cityHallUsed,
+		Version:           SaveVersion,
+		CurrentPlayer:     g.CurrentPlayer,
+		Turn:              g.Turn,
+		Phase:             uint8(g.Phase),
+		DiceNumbers:       g.DiceResult.Numbers,
+		DiceSum:           g.DiceResult.Sum,
+		DiceCount:         g.DiceCount,
+		ExtraTurn:         g.ExtraTurn,
+		HarborBoosted:     g.HarborBoosted,
+		BuiltThisTurn:     g.builtThisTurn,
+		CityHallEligible:  g.cityHallEligible,
+		CityHallUsed:      g.cityHallUsed,
+		SwapPending:       g.SwapPending,
+		HarborUsed:        g.HarborUsed,
+		MovePending:       g.MovePending,
+		DemolishPending:   g.DemolishPending,
+		DemolishRemaining: g.DemolishRemaining,
+		RenovatePending:   g.RenovatePending,
+		ExhibitPending:    g.ExhibitPending,
+		RenovatedType:     g.RenovatedType,
+		DisabledCards:     g.DisabledCards,
 	}
 	if g.winner != nil {
 		winnerID := g.winner.ID
@@ -62,13 +82,15 @@ func (g *Game) ToSaveData() *SaveData {
 	}
 	for _, p := range g.Players {
 		sd.Players = append(sd.Players, SavePlayer{
-			ID:        p.ID,
-			Name:      p.Name,
-			Money:     p.Money,
-			Cards:     p.Cards,
-			Landmarks: p.Landmarks,
-			IsHuman:   p.IsHuman,
-			Rerolled:  p.Rerolled,
+			ID:               p.ID,
+			Name:             p.Name,
+			Money:            p.Money,
+			Cards:            p.Cards,
+			Landmarks:        p.Landmarks,
+			IsHuman:          p.IsHuman,
+			Rerolled:         p.Rerolled,
+			InvestedCoins:    p.InvestedCoins,
+			InvestedThisTurn: p.InvestedThisTurn,
 		})
 	}
 	for _, m := range g.Market {
@@ -94,17 +116,25 @@ func GameFromSaveData(sd *SaveData) *Game {
 			}
 		}
 		players[i] = &Player{
-			ID:        sp.ID,
-			Name:      sp.Name,
-			Money:     sp.Money,
-			Cards:     sp.Cards,
-			Landmarks: landmarks,
-			IsHuman:   sp.IsHuman,
-			Rerolled:  sp.Rerolled,
+			ID:               sp.ID,
+			Name:             sp.Name,
+			Money:            sp.Money,
+			Cards:            sp.Cards,
+			Landmarks:        landmarks,
+			IsHuman:          sp.IsHuman,
+			Rerolled:         sp.Rerolled,
+			InvestedCoins:    sp.InvestedCoins,
+			InvestedThisTurn: sp.InvestedThisTurn,
+		}
+		// Migration: every player receives the free City Hall landmark.
+		if !players[i].HasCityHall() {
+			if cityHall, ok := GetLandmark("city_hall"); ok {
+				players[i].Landmarks = append(players[i].Landmarks, cityHall)
+			}
 		}
 	}
 
-	full := initMarket()
+	full := initMarket(sd.DisabledCards)
 	for fi := range full {
 		full[fi].Count = 0
 		for _, sm := range sd.Market {
@@ -132,18 +162,27 @@ func GameFromSaveData(sd *SaveData) *Game {
 	}
 
 	g := &Game{
-		Players:          players,
-		CurrentPlayer:    sd.CurrentPlayer,
-		Phase:            phase,
-		Market:           full,
-		Turn:             sd.Turn,
-		DiceResult:       DiceResult{Numbers: sd.DiceNumbers, Sum: sd.DiceSum},
-		DiceCount:        diceCount,
-		ExtraTurn:        sd.ExtraTurn,
-		HarborBoosted:    sd.HarborBoosted,
-		builtThisTurn:    sd.BuiltThisTurn,
-		cityHallEligible: cityHallEligible,
-		cityHallUsed:     cityHallUsed,
+		Players:           players,
+		CurrentPlayer:     sd.CurrentPlayer,
+		Phase:             phase,
+		Market:            full,
+		Turn:              sd.Turn,
+		DiceResult:        DiceResult{Numbers: sd.DiceNumbers, Sum: sd.DiceSum},
+		DiceCount:         diceCount,
+		ExtraTurn:         sd.ExtraTurn,
+		HarborBoosted:     sd.HarborBoosted,
+		SwapPending:       sd.SwapPending,
+		HarborUsed:        sd.HarborUsed,
+		MovePending:       sd.MovePending,
+		DemolishPending:   sd.DemolishPending,
+		DemolishRemaining: sd.DemolishRemaining,
+		RenovatePending:   sd.RenovatePending,
+		ExhibitPending:    sd.ExhibitPending,
+		RenovatedType:     sd.RenovatedType,
+		DisabledCards:     sd.DisabledCards,
+		builtThisTurn:     sd.BuiltThisTurn,
+		cityHallEligible:  cityHallEligible,
+		cityHallUsed:      cityHallUsed,
 	}
 	if sd.WinnerID != nil && *sd.WinnerID >= 0 && *sd.WinnerID < len(players) {
 		g.winner = players[*sd.WinnerID]
